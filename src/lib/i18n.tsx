@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { hasLangCookie, writeLangCookie } from "@/lib/lang";
 
 export type Lang = "en" | "ka" | "ru" | "uk";
 
@@ -44,8 +45,8 @@ const dicts: Record<Lang, Dict> = {
     "exp.supra.i2": "Full traditional Supra feast",
     "exp.supra.i3": "Authentic Georgian dishes",
     "exp.supra.i4": "Private dining atmosphere",
-    "exp.wine.price": "From/$20",
-    "exp.supra.price": "From/$50",
+    "exp.wine.price": "From/$25",
+    "exp.supra.price": "From/$60",
     "exp.private.title": "Private Exclusive Evening",
     "exp.private.body": "Reserve in advance and the entire evening at Sabacho is dedicated to your group only. A candlelit cellar, a Georgian host at your table, wine chosen by our family — for you alone.",
     "wines.title": "Collection",
@@ -61,6 +62,14 @@ const dicts: Record<Lang, Dict> = {
     "gallery.filter.marani": "Marani",
     "gallery.filter.wine": "Wine",
     "gallery.empty": "No photos in this category yet.",
+    "gallery.prev": "Previous photo",
+    "gallery.next": "Next photo",
+    "gallery.close": "Close",
+    "gallery.open": "Open photo",
+    "gallery.more": "Show more photos",
+    "gallery.counter": "Photo {n} of {total}",
+    "gallery.filter_label": "Filter gallery by category",
+    "gallery.thumbnails": "Gallery thumbnails",
     "testimonials.title": "Guests remember",
     "faq.title": "Frequently asked",
     "faq.q1": "Is a reservation required?",
@@ -82,8 +91,8 @@ const dicts: Record<Lang, Dict> = {
     "book.time": "Time",
     "book.guests": "Guests",
     "book.experience": "Experience",
-    "book.exp.wine": "Wine Tasting (From/$20)",
-    "book.exp.supra": "Georgian Supra (From/$50)",
+    "book.exp.wine": "Wine Tasting (From/$25)",
+    "book.exp.supra": "Georgian Supra (From/$60)",
     "book.exp.private": "Private Exclusive Evening",
     "book.message": "Message",
     "book.submit": "Send Reservation",
@@ -203,8 +212,8 @@ const dicts: Record<Lang, Dict> = {
     "exp.supra.i2": "სრული ტრადიციული სუფრა",
     "exp.supra.i3": "ავთენტური ქართული კერძები",
     "exp.supra.i4": "კერძო სასადილო ატმოსფერო",
-    "exp.wine.price": "From/$20",
-    "exp.supra.price": "From/$50",
+    "exp.wine.price": "From/$25",
+    "exp.supra.price": "From/$60",
     "exp.private.title": "კერძო ექსკლუზიური საღამო",
     "exp.private.body": "წინასწარი ჯავშნისას მთელი საღამო ეძღვნება მხოლოდ თქვენს ჯგუფს.",
     "wines.title": "ღვინის კოლექცია",
@@ -219,6 +228,14 @@ const dicts: Record<Lang, Dict> = {
     "gallery.filter.marani": "მარანი",
     "gallery.filter.wine": "ღვინო",
     "gallery.empty": "ამ კატეგორიაში ფოტოები არ არის.",
+    "gallery.prev": "წინა ფოტო",
+    "gallery.next": "შემდეგი ფოტო",
+    "gallery.close": "დახურვა",
+    "gallery.open": "ფოტოს გახსნა",
+    "gallery.more": "მეტი ფოტოს ნახვა",
+    "gallery.counter": "ფოტო {n} / {total}",
+    "gallery.filter_label": "გალერეის ფილტრი კატეგორიის მიხედვით",
+    "gallery.thumbnails": "გალერეის მინიატურები",
     "testimonials.title": "სტუმრები იხსენებენ",
     "faq.title": "ხშირად დასმული",
     "faq.q1": "საჭიროა თუ არა ჯავშანი?",
@@ -240,8 +257,8 @@ const dicts: Record<Lang, Dict> = {
     "book.time": "დრო",
     "book.guests": "სტუმრები",
     "book.experience": "გამოცდილება",
-    "book.exp.wine": "ღვინის დეგუსტაცია (From/$20)",
-    "book.exp.supra": "ქართული სუფრა (From/$50)",
+    "book.exp.wine": "ღვინის დეგუსტაცია (From/$25)",
+    "book.exp.supra": "ქართული სუფრა (From/$60)",
     "book.exp.private": "კერძო ექსკლუზიური საღამო",
     "book.message": "შეტყობინება",
     "book.submit": "ჯავშნის გაგზავნა",
@@ -361,8 +378,8 @@ const dicts: Record<Lang, Dict> = {
     "exp.supra.i2": "Полное застолье",
     "exp.supra.i3": "Аутентичные блюда",
     "exp.supra.i4": "Приватная атмосфера",
-    "exp.wine.price": "From/$20",
-    "exp.supra.price": "From/$50",
+    "exp.wine.price": "From/$25",
+    "exp.supra.price": "From/$60",
     "exp.private.title": "Частный эксклюзивный вечер",
     "exp.private.body": "При предварительном бронировании весь вечер посвящён только вашей группе.",
     "wines.title": "Коллекция вин",
@@ -378,6 +395,14 @@ const dicts: Record<Lang, Dict> = {
     "gallery.filter.marani": "Марани",
     "gallery.filter.wine": "Вино",
     "gallery.empty": "В этой категории пока нет фото.",
+    "gallery.prev": "Предыдущее фото",
+    "gallery.next": "Следующее фото",
+    "gallery.close": "Закрыть",
+    "gallery.open": "Открыть фото",
+    "gallery.more": "Показать ещё фото",
+    "gallery.counter": "Фото {n} из {total}",
+    "gallery.filter_label": "Фильтр галереи по категориям",
+    "gallery.thumbnails": "Миниатюры галереи",
     "testimonials.title": "Гости помнят",
     "faq.title": "Частые вопросы",
     "faq.q1": "Нужно ли бронирование?",
@@ -399,8 +424,8 @@ const dicts: Record<Lang, Dict> = {
     "book.time": "Время",
     "book.guests": "Гости",
     "book.experience": "Впечатление",
-    "book.exp.wine": "Дегустация вина (From/$20)",
-    "book.exp.supra": "Грузинское Супра (From/$50)",
+    "book.exp.wine": "Дегустация вина (From/$25)",
+    "book.exp.supra": "Грузинское Супра (From/$60)",
     "book.exp.private": "Частный вечер",
     "book.message": "Сообщение",
     "book.submit": "Отправить заявку",
@@ -520,8 +545,8 @@ const dicts: Record<Lang, Dict> = {
     "exp.supra.i2": "Повне частування",
     "exp.supra.i3": "Автентичні страви",
     "exp.supra.i4": "Приватна атмосфера",
-    "exp.wine.price": "From/$20",
-    "exp.supra.price": "From/$50",
+    "exp.wine.price": "From/$25",
+    "exp.supra.price": "From/$60",
     "exp.private.title": "Приватний ексклюзивний вечір",
     "exp.private.body": "За попереднім бронюванням увесь вечір присвячений лише вашій групі.",
     "wines.title": "Колекція вин",
@@ -537,6 +562,14 @@ const dicts: Record<Lang, Dict> = {
     "gallery.filter.marani": "Марані",
     "gallery.filter.wine": "Вино",
     "gallery.empty": "У цій категорії ще немає фото.",
+    "gallery.prev": "Попереднє фото",
+    "gallery.next": "Наступне фото",
+    "gallery.close": "Закрити",
+    "gallery.open": "Відкрити фото",
+    "gallery.more": "Показати ще фото",
+    "gallery.counter": "Фото {n} з {total}",
+    "gallery.filter_label": "Фільтр галереї за категоріями",
+    "gallery.thumbnails": "Мініатюри галереї",
     "testimonials.title": "Гості пам'ятають",
     "faq.title": "Часті питання",
     "faq.q1": "Чи потрібне бронювання?",
@@ -558,8 +591,8 @@ const dicts: Record<Lang, Dict> = {
     "book.time": "Час",
     "book.guests": "Гості",
     "book.experience": "Враження",
-    "book.exp.wine": "Дегустація вина (From/$20)",
-    "book.exp.supra": "Грузинське Супра (From/$50)",
+    "book.exp.wine": "Дегустація вина (From/$25)",
+    "book.exp.supra": "Грузинське Супра (From/$60)",
     "book.exp.private": "Приватний вечір",
     "book.message": "Повідомлення",
     "book.submit": "Надіслати запит",
@@ -661,17 +694,21 @@ function readSavedLang(): Lang {
   return "en";
 }
 
-export function I18nProvider({ children }: { children: ReactNode }) {
-  // Start from "en" so the first client render matches the server-rendered
-  // HTML (avoids hydration mismatch errors). The user's saved language is
-  // applied immediately after hydration below.
-  const [lang, setLang] = useState<Lang>("en");
+export function I18nProvider({ children, initialLang = "en" }: { children: ReactNode; initialLang?: Lang }) {
+  // `initialLang` comes from the language cookie, read identically on the server and in the
+  // browser (src/lib/lang.ts), so the server-rendered HTML is already in the visitor's language
+  // and hydration matches it — no post-load language swap, no page reflow.
+  const [lang, setLang] = useState<Lang>(initialLang);
   useEffect(() => {
+    // One-time migration for visitors who chose a language before the cookie existed.
+    if (hasLangCookie()) return;
     const saved = readSavedLang();
-    if (saved !== "en") setLang(saved);
+    if (saved !== lang) setLang(saved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     try { localStorage.setItem("sabacho-lang", lang); } catch { /* ignore (private mode) */ }
+    writeLangCookie(lang);
     if (typeof document !== "undefined") document.documentElement.lang = lang;
   }, [lang]);
   const t = useMemo<(key: string) => string>(() => {

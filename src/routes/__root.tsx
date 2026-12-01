@@ -7,6 +7,7 @@ import {
   useRouterState,
   HeadContent,
   Scripts,
+  type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Analytics } from "@vercel/analytics/react";
@@ -19,6 +20,7 @@ import { Toaster } from "sonner";
 import { OrganizationSchema } from "@/components/seo/OrganizationSchema";
 import { BookingChoice } from "@/components/site/BookingChoice";
 import { buildCanonical } from "@/lib/seo";
+import { getInitialLang } from "@/lib/lang";
 
 function NotFoundComponent() {
   return (
@@ -51,7 +53,7 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
   useEffect(() => {
@@ -90,6 +92,9 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  // The visitor's language (cookie) — read the same way on the server and in the browser, so the
+  // page is rendered in the right language from the first byte.
+  beforeLoad: () => ({ lang: getInitialLang() }),
   head: () => ({
     meta: [
       { charSet: "utf-8" },
@@ -112,15 +117,22 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:description", content: "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience." },
       { property: "og:type", content: "website" },
       { property: "og:url", content: "https://www.sabacho.ge" },
-      { property: "og:image", content: "https://www.sabacho.ge/logo.png" },
+      // 1200×630 social preview made from a real Sabacho photograph (public/og-image.jpg,
+      // regenerate with scripts/make-og-image.mjs) — the old 796 KB square logo was declared
+      // as 1200×630 and got cropped/rejected by Facebook and others.
+      { property: "og:image", content: "https://www.sabacho.ge/og-image.jpg" },
+      { property: "og:image:secure_url", content: "https://www.sabacho.ge/og-image.jpg" },
+      { property: "og:image:type", content: "image/jpeg" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
+      { property: "og:image:alt", content: "The Sabacho family wine cellar in Kakheti, Georgia" },
       { property: "og:locale", content: "en_GE" },
       { property: "og:site_name", content: "SABACHO Marani" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: "SABACHO Marani — Georgian Wine Experience in Kakheti" },
       { name: "twitter:description", content: "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience." },
-      { name: "twitter:image", content: "https://www.sabacho.ge/logo.png" },
+      { name: "twitter:image", content: "https://www.sabacho.ge/og-image.jpg" },
+      { name: "twitter:image:alt", content: "The Sabacho family wine cellar in Kakheti, Georgia" },
       { name: "twitter:site", content: "@sabacho_marani" },
       { name: "twitter:creator", content: "@sabacho_marani" },
     ],
@@ -139,14 +151,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 });
 
 function RootShell({ children }: { children: ReactNode }) {
+  const { lang } = Route.useRouteContext();
   return (
-    <html lang="en" className="dark">
+    <html lang={lang} className="dark">
       <head>
         <HeadContent />
         {/* Self-hosted fonts (Inter, Cormorant Garamond) — ~1KB CSS; woff2 files load lazily via font-display:swap */}
         <link rel="stylesheet" href="/fonts/fonts.css" />
-        {/* Preload hero poster image for LCP optimization */}
-        <link rel="preload" href="/photos/gazebo-night.webp" as="image" type="image/webp" fetchPriority="high" />
+        {/* No global image preload here: pages mark their own LCP image with `priority`, and React
+            SSR emits a responsive <link rel="preload" imagesrcset> only on the page that needs it. */}
         {/* Google Analytics 4 — loaded async to avoid blocking rendering */}
         {import.meta.env.VITE_GA_ID && (
           <>
@@ -169,7 +182,7 @@ function RootShell({ children }: { children: ReactNode }) {
 }
 
 function RootComponent() {
-  const { queryClient } = Route.useRouteContext();
+  const { queryClient, lang } = Route.useRouteContext();
   const pathname = useRouterState({ select: s => s.location.pathname });
   const firstRender = useRef(true);
 
@@ -187,7 +200,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <I18nProvider>
+        <I18nProvider initialLang={lang}>
           <OrganizationSchema />
           <Outlet />
           <BookingChoice />

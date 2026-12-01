@@ -13,6 +13,7 @@
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "lint": "eslint .",
+    "optimize:images": "node scripts/optimize-images.mjs",
     "format": "prettier --write ."
   },
   "dependencies": {

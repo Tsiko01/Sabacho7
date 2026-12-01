@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { AlertCircle, MapPin, Phone, Mail } from "lucide-react";
 import { Header } from "@/components/site/Header";
 import { Footer } from "@/components/site/Footer";
@@ -27,20 +27,33 @@ export const Route = createFileRoute("/contact")({
     ],
     links: [{ rel: "canonical", href: "https://www.sabacho.ge/contact" }],
   }),
+  // Rendered on the server: the notice sits at the top of the page, so fetching it after load
+  // swapped its text and shifted everything below it.
+  loader: async ({ context }) => {
+    try {
+      return await context.queryClient.ensureQueryData(restorationQueryOptions);
+    } catch {
+      return null;
+    }
+  },
   component: ContactPage,
 });
 
 type Restoration = { active?: boolean; title?: string; body?: string };
 
+const restorationQueryOptions = queryOptions({
+  queryKey: ["site_content", "restoration"],
+  queryFn: async () => {
+    const { data } = await supabase.from("site_content").select("value").eq("key", "restoration").maybeSingle();
+    return (data?.value as Restoration) ?? {};
+  },
+  staleTime: 5 * 60_000,
+});
+
 function ContactPage() {
   const { t } = useI18n();
-  const { data } = useQuery({
-    queryKey: ["site_content", "restoration"],
-    queryFn: async () => {
-      const { data } = await supabase.from("site_content").select("value").eq("key", "restoration").maybeSingle();
-      return (data?.value as Restoration) ?? {};
-    },
-  });
+  const initial = Route.useLoaderData();
+  const { data } = useQuery({ ...restorationQueryOptions, initialData: initial ?? undefined });
   const restoration = data ?? {};
 
   return (

@@ -1,8 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Header } from "@/components/site/Header";
 import { Footer } from "@/components/site/Footer";
 import { FloatingButtons } from "@/components/site/FloatingButtons";
+import { OptimizedImage } from "@/components/site/OptimizedImage";
 import { supabase } from "@/integrations/supabase/client";
 import { IMAGES, resolveImageUrl } from "@/lib/assets";
 import { useI18n, pickLang } from "@/lib/i18n";
@@ -26,7 +27,25 @@ export const Route = createFileRoute("/about")({
     ],
     links: [{ rel: "canonical", href: "https://www.sabacho.ge/about" }],
   }),
+  // Server-render the stored content so the right hero/section images are in the initial
+  // HTML (previously the defaults rendered first and were swapped after hydration).
+  loader: async ({ context }) => {
+    try {
+      return await context.queryClient.ensureQueryData(aboutQueryOptions);
+    } catch {
+      return null;
+    }
+  },
   component: AboutPage,
+});
+
+const aboutQueryOptions = queryOptions({
+  queryKey: ["site_content", "about_page"],
+  queryFn: async () => {
+    const { data } = await supabase.from("site_content").select("value").eq("key", "about_page").maybeSingle();
+    return (data?.value as AboutContent) ?? {};
+  },
+  staleTime: 5 * 60_000,
 });
 
 type AboutContent = {
@@ -50,13 +69,8 @@ type AboutContent = {
 
 function AboutPage() {
   const { t, lang } = useI18n();
-  const { data } = useQuery({
-    queryKey: ["site_content", "about_page"],
-    queryFn: async () => {
-      const { data } = await supabase.from("site_content").select("value").eq("key", "about_page").maybeSingle();
-      return (data?.value as AboutContent) ?? {};
-    },
-  });
+  const initial = Route.useLoaderData();
+  const { data } = useQuery({ ...aboutQueryOptions, initialData: initial ?? undefined });
   const c = data ?? {};
   const heroImg = resolveImageUrl(c.hero_image) || IMAGES.gazeboNight;
   const maraniImg = resolveImageUrl(c.marani_image) || IMAGES.cellarBottles;
@@ -80,7 +94,7 @@ function AboutPage() {
       <main>
         {/* HERO */}
         <section className="relative h-[85vh] min-h-[540px] overflow-hidden" aria-label={t("about.our_story")}>
-          <img src={heroImg} alt="" decoding="async" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover animate-kenburns" aria-hidden="true" width={1920} height={1080} />
+          <OptimizedImage src={heroImg} alt="" sizes="100vw" priority className="absolute inset-0 w-full h-full object-cover animate-kenburns" aria-hidden="true" />
           <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-black/40 to-background" />
           <div className="relative h-full flex flex-col justify-center items-center text-center px-6 z-10">
             <div className="flex items-center gap-3 mb-6 animate-fade-in">
@@ -100,7 +114,7 @@ function AboutPage() {
         {/* MARANI */}
         <section className="relative py-24 md:py-32 px-6 md:px-8 bg-secondary/30" aria-label={maraniTitle}>
           <div className="max-w-6xl mx-auto grid md:grid-cols-2 gap-12 md:gap-16 items-center">
-            <img src={maraniImg} alt={maraniTitle} loading="lazy" decoding="async" className="rounded-2xl w-full aspect-[4/5] object-cover" width={800} height={1000} />
+            <OptimizedImage src={maraniImg} alt={maraniTitle} sizes="(min-width: 1152px) 544px, (min-width: 768px) 46vw, 92vw" className="rounded-2xl w-full aspect-[4/5] object-cover" />
             <div>
               <div className="text-[10px] uppercase tracking-[0.4em] text-gold mb-3">{t("about.marani_eyebrow")}</div>
               <h2 className="font-serif text-4xl md:text-5xl lg:text-6xl font-light leading-tight">{maraniTitle}</h2>
@@ -135,7 +149,7 @@ function AboutPage() {
         <section className="relative py-24 md:py-32 px-6 md:px-8" aria-label={villageTitle}>
           <div className="max-w-6xl mx-auto grid md:grid-cols-2 gap-12 md:gap-16 items-center">
             <div className="md:order-2">
-              <img src={villageImg} alt={villageTitle} loading="lazy" decoding="async" className="rounded-2xl w-full aspect-[4/5] object-cover" width={800} height={1000} />
+              <OptimizedImage src={villageImg} alt={villageTitle} sizes="(min-width: 1152px) 544px, (min-width: 768px) 46vw, 92vw" className="rounded-2xl w-full aspect-[4/5] object-cover" />
             </div>
             <div className="md:order-1">
               <div className="text-[10px] uppercase tracking-[0.4em] text-gold mb-3">{t("about.village_eyebrow")}</div>
@@ -170,7 +184,7 @@ function ProfileCard({ name, role, bio, image }: { name?: string; role?: string;
     <div className="text-center">
       <div className="mx-auto w-28 h-28 md:w-32 md:h-32 rounded-full overflow-hidden border border-gold/40 shadow-xl shadow-black/40 bg-secondary/40">
         {resolved ? (
-          <img src={resolved} alt={name ?? ""} loading="lazy" decoding="async" className="w-full h-full object-cover" width={128} height={128} />
+          <OptimizedImage src={resolved} alt={name ?? ""} sizes="128px" className="w-full h-full object-cover" />
         ) : (
           <div className="w-full h-full flex items-center justify-center font-serif text-4xl text-gold/50" aria-hidden="true">{(name ?? "S").slice(0, 1)}</div>
         )}

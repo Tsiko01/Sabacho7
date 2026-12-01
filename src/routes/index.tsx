@@ -1,16 +1,18 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { Await, createFileRoute, Link } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { ChevronRight, Star, Sparkles, Wine, Utensils, Check } from "lucide-react";
 import { Header } from "@/components/site/Header";
 import { Footer } from "@/components/site/Footer";
 import { FloatingButtons } from "@/components/site/FloatingButtons";
-import { ImageLightbox } from "@/components/site/ImageLightbox";
+import { OptimizedImage } from "@/components/site/OptimizedImage";
+import type { LightboxItem } from "@/components/site/Lightbox";
 import { BookingForm } from "@/components/site/BookingForm";
 import { DetailOverlay } from "@/components/site/DetailOverlay";
 import { WhatsAppBookingOption } from "@/components/site/BookingChoice";
 import { openBookingChoice } from "@/lib/whatsapp";
-import { HERO_VIDEO, HERO_FALLBACK, IMAGES } from "@/lib/assets";
+import { HERO_VIDEO_SOURCES, HERO_FALLBACK, IMAGES } from "@/lib/assets";
+import { localImage } from "@/lib/images";
 import { useI18n, pickLang } from "@/lib/i18n";
 import { supabase } from "@/integrations/supabase/client";
 import { SOCIALS, EMAIL, PHONE, PHONE_INTL } from "@/lib/constants";
@@ -33,6 +35,12 @@ export const Route = createFileRoute("/")({
       { name: "twitter:description", content: "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience." },
     ],
     links: [{ rel: "canonical", href: "https://www.sabacho.ge/" }],
+  }),
+  // Streamed (not awaited): the page renders immediately and the FAQ arrives in the same HTML
+  // response. Previously it was fetched only after hydration, so ~600px of content appeared
+  // above the booking section after load and pushed the page down under the reader.
+  loader: ({ context }) => ({
+    faqs: context.queryClient.ensureQueryData(faqQueryOptions).catch((): FaqRow[] | null => null),
   }),
   component: Index,
 });
@@ -58,6 +66,8 @@ function Index() {
   );
 }
 
+type NetworkInformationLike = { saveData?: boolean; effectiveType?: string };
+
 function Hero() {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -65,38 +75,73 @@ function Hero() {
   const [videoReady, setVideoReady] = useState(false);
 
   useEffect(() => {
-    // Defer video load until after first paint to protect LCP
-    const id = requestAnimationFrame(() => {
-      if (videoRef.current) {
-        videoRef.current.load();
-        videoRef.current.play().catch(() => setVideoOk(false));
-      }
+    const video = videoRef.current;
+    if (!video) return;
+    // Respect data-saver / very slow connections / reduced-motion: keep the still poster.
+    const conn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+    const slow = conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType ?? "");
+    if (slow || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setVideoOk(false);
+      return;
+    }
+    // 720p (1.5 MB) on phones, 1080p (3.9 MB) elsewhere — instead of the 8.7 MB original.
+    const src = window.matchMedia("(max-width: 767px)").matches ? HERO_VIDEO_SOURCES.mobile : HERO_VIDEO_SOURCES.desktop;
+    let cancelled = false;
+    let idle: number | undefined;
+    let timer: number | undefined;
+    const start = () => {
+      if (cancelled) return;
+      video.src = src;
+      video.load();
+      video.play().catch(() => setVideoOk(false));
+    };
+    // Start well after the page has loaded and gone idle: setting up the media pipeline costs
+    // main-thread time, and doing it during start-up showed up as extra blocking time. The
+    // animated poster is on screen meanwhile.
+    const hasIdleCallback = typeof (window as { requestIdleCallback?: unknown }).requestIdleCallback === "function"; // not in Safari
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (hasIdleCallback) idle = window.requestIdleCallback(start, { timeout: 2000 });
+        else start();
+      }, 2500);
+    };
+    if (document.readyState === "complete") schedule();
+    else window.addEventListener("load", schedule, { once: true });
+    // Don't decode video frames while the hero is scrolled out of view.
+    const io = new IntersectionObserver(([entry]) => {
+      if (!video.src) return;
+      if (entry.isIntersecting) video.play().catch(() => {});
+      else video.pause();
     });
-    return () => cancelAnimationFrame(id);
+    if (video.parentElement) io.observe(video.parentElement);
+    return () => {
+      cancelled = true;
+      io.disconnect();
+      window.removeEventListener("load", schedule);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, []);
 
   return (
     <section className="relative h-screen min-h-[640px] w-full overflow-hidden" aria-label="Hero banner">
       <div className="absolute inset-0">
-        {/* Static poster image loads instantly as LCP element */}
-        <img
+        {/* Static poster is the LCP element: responsive WebP, high priority, auto-preloaded by React SSR */}
+        <OptimizedImage
           src={HERO_FALLBACK}
           alt="Sabacho at night"
-          width={1920}
-          height={1080}
-          fetchPriority="high"
-          decoding="async"
+          sizes="100vw"
+          priority
           className={`w-full h-full object-cover animate-kenburns transition-opacity duration-700 ${videoReady ? "opacity-0" : "opacity-100"}`}
-          style={{ aspectRatio: "16/9" }}
         />
         {videoOk && (
           <video
             ref={videoRef}
-            src={HERO_VIDEO}
             muted
             loop
             playsInline
             preload="none"
+            aria-hidden="true"
             onError={() => setVideoOk(false)}
             onCanPlay={() => setVideoReady(true)}
             className={`absolute inset-0 w-full h-full object-cover animate-kenburns transition-opacity duration-700 ${videoReady ? "opacity-100" : "opacity-0"}`}
@@ -159,32 +204,46 @@ function SectionHeading({ eyebrow, title, subtitle }: { eyebrow?: string; title:
   );
 }
 
+const HomeLightbox = lazy(() => import("@/components/site/Lightbox"));
+const preloadLightbox = () => void import("@/components/site/Lightbox");
+/** Each About photo is ~300 px wide on desktop and ~half the screen on phones. */
+const ABOUT_SIZES = "(min-width: 1280px) 300px, (min-width: 768px) 24vw, 45vw";
+
 function About() {
   const { t } = useI18n();
-  const photos = [
-    { src: IMAGES.cellarBottles, alt: "Sabacho marani interior" },
-    { src: IMAGES.buxari, alt: "Cellar table" },
-    { src: IMAGES.gardenPomegranate, alt: "Garden" },
-  ];
+  const photos = useMemo(
+    () =>
+      [
+        { src: IMAGES.cellarBottles, alt: "Sabacho marani interior" },
+        { src: IMAGES.buxari, alt: "Cellar table" },
+        { src: IMAGES.gardenPomegranate, alt: "Garden" },
+      ].flatMap((p): LightboxItem[] => {
+        const image = localImage(p.src);
+        return image ? [{ id: p.src, image, alt: p.alt }] : [];
+      }),
+    [],
+  );
   const [lightbox, setLightbox] = useState<number | null>(null);
+  const [lightboxReady, setLightboxReady] = useState(false);
+  const openLightbox = (i: number) => {
+    setLightboxReady(true);
+    setLightbox(i);
+  };
   return (
     <section id="about" className="relative py-24 md:py-32 px-6 md:px-8" aria-label={t("nav.about")}>
       <div className="max-w-7xl mx-auto grid gap-14 md:grid-cols-2 items-center">
-        <div className="relative order-2 md:order-1">
+        <div className="relative order-2 md:order-1" onPointerEnter={preloadLightbox}>
           <div className="grid grid-cols-2 items-start gap-5 md:gap-6">
             <button
               type="button"
-              onClick={() => setLightbox(0)}
+              onClick={() => openLightbox(0)}
               aria-label="View Sabacho marani interior in full size"
               className="block self-start p-0 m-0 bg-transparent border-0 text-left cursor-pointer translate-y-[-38px]"
             >
-              <img
+              <OptimizedImage
                 src={IMAGES.cellarBottles}
                 alt="Sabacho marani interior"
-                loading="lazy"
-                width={600}
-                height={800}
-                decoding="async"
+                sizes={ABOUT_SIZES}
                 className="rounded-lg w-full aspect-[3/4] object-cover"
               />
             </button>
@@ -192,34 +251,28 @@ function About() {
             <div className="flex flex-col gap-5 md:gap-6">
               <button
                 type="button"
-                onClick={() => setLightbox(1)}
+                onClick={() => openLightbox(1)}
                 aria-label="View Cellar table in full size"
                 className="block p-0 m-0 bg-transparent border-0 text-left cursor-pointer"
               >
-                <img
+                <OptimizedImage
                   src={IMAGES.buxari}
                   alt="Cellar table"
-                  loading="lazy"
-                  width={480}
-                  height={600}
-                  decoding="async"
+                  sizes={ABOUT_SIZES}
                   className="rounded-lg w-full aspect-[4/5] object-cover"
                 />
               </button>
 
               <button
                 type="button"
-                onClick={() => setLightbox(2)}
+                onClick={() => openLightbox(2)}
                 aria-label="View Garden in full size"
                 className="block p-0 m-0 bg-transparent border-0 text-left cursor-pointer"
               >
-                <img
+                <OptimizedImage
                   src={IMAGES.gardenPomegranate}
                   alt="Garden"
-                  loading="lazy"
-                  width={480}
-                  height={600}
-                  decoding="async"
+                  sizes={ABOUT_SIZES}
                   className="rounded-lg w-full aspect-[4/5] object-cover"
                 />
               </button>
@@ -249,21 +302,22 @@ function About() {
           </div>
         </div>
       </div>
-      <ImageLightbox
-        open={lightbox !== null}
-        index={lightbox ?? 0}
-        total={photos.length}
-        src={lightbox !== null ? photos[lightbox].src : null}
-        alt={lightbox !== null ? photos[lightbox].alt : ""}
-        onClose={() => setLightbox(null)}
-        onPrev={() => setLightbox(lightbox === null ? 0 : (lightbox - 1 + photos.length) % photos.length)}
-        onNext={() => setLightbox(lightbox === null ? 0 : (lightbox + 1) % photos.length)}
-        footer={
-          <Link to="/gallery" className="inline-flex items-center gap-2 text-white hover:text-gold text-xs uppercase tracking-[0.3em] border-b border-white/40 pb-1">
-            {t("cta.view_gallery")} <ChevronRight className="w-4 h-4" aria-hidden="true" />
-          </Link>
-        }
-      />
+      {lightboxReady && (
+        <Suspense fallback={null}>
+          <HomeLightbox
+            items={photos}
+            index={lightbox}
+            onIndexChange={setLightbox}
+            onClose={() => setLightbox(null)}
+            showThumbnails={false}
+            footer={
+              <Link to="/gallery" className="inline-flex items-center gap-2 text-white hover:text-gold text-xs uppercase tracking-[0.3em] border-b border-white/40 pb-1">
+                {t("cta.view_gallery")} <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+            }
+          />
+        </Suspense>
+      )}
     </section>
   );
 }
@@ -362,7 +416,12 @@ function ExperienceCard({ image, title, items, icon, price, onOpen }: { image: s
       aria-label={`${title} — ${items.join(", ")}`}
     >
       <div className="aspect-[16/10] overflow-hidden">
-        <img src={image} alt={title} loading="lazy" width={800} height={500} decoding="async" className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" />
+        <OptimizedImage
+          src={image}
+          alt={title}
+          sizes="(min-width: 1280px) 628px, (min-width: 768px) 48vw, 92vw"
+          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+        />
         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
         <span className="absolute bottom-4 left-6 text-[10px] uppercase tracking-[0.3em] text-white/80 opacity-0 group-hover:opacity-100 transition-opacity">Discover →</span>
       </div>
@@ -392,7 +451,7 @@ function Testimonials() {
         <SectionHeading eyebrow={t("reviews.eyebrow")} title={t("testimonials.title")} />
         <div className="grid gap-5 md:grid-cols-2">
           {items.map((r, i) => (
-            <div key={i} className="glass rounded-xl p-6">
+            <div key={i} className="glass-flat rounded-xl p-6">
               <div className="flex gap-1 text-gold mb-3" role="img" aria-label={`Rated ${r.rating} out of 5 stars`}>
                 {Array.from({ length: r.rating }).map((_, j) => <Star key={j} className="w-4 h-4 fill-current" aria-hidden="true" focusable="false" />)}
               </div>
@@ -408,20 +467,44 @@ function Testimonials() {
 
 type FaqRow = { id: string; question: string; question_ka: string | null; question_ru: string | null; question_uk: string | null; answer: string; answer_ka: string | null; answer_ru: string | null; answer_uk: string | null; sort_order: number };
 
+const faqQueryOptions = queryOptions({
+  queryKey: ["faqs"],
+  queryFn: async () => {
+    const { data, error } = await supabase.from("faqs").select("*").eq("active", true).order("sort_order");
+    if (error) throw error;
+    return (data ?? []) as unknown as FaqRow[];
+  },
+  staleTime: 5 * 60_000,
+});
+
 function FAQ() {
-  const { t, lang } = useI18n();
-  const { data } = useQuery({
-    queryKey: ["faqs"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("faqs").select("*").eq("active", true).order("sort_order");
-      if (error) throw error;
-      return (data ?? []) as unknown as FaqRow[];
-    },
-  });
+  const { faqs } = Route.useLoaderData();
+  return (
+    <Suspense fallback={<FAQPlaceholder />}>
+      <Await promise={faqs}>{(initial) => <FAQContent initial={initial} />}</Await>
+    </Suspense>
+  );
+}
+
+/** Same footprint as the real FAQ (built-in default questions), shown while it streams in. */
+function FAQPlaceholder() {
+  const { t } = useI18n();
+  const items = [1, 2, 3, 4, 5].map((n) => ({ q: t(`faq.q${n}`), a: t(`faq.a${n}`) }));
+  return <FAQList items={items} />;
+}
+
+function FAQContent({ initial }: { initial: FaqRow[] | null }) {
+  const { lang } = useI18n();
+  const { data } = useQuery({ ...faqQueryOptions, initialData: initial ?? undefined });
   const items = (data ?? []).map(r => ({
     q: pickLang(r, "question", lang) || r.question,
     a: pickLang(r, "answer", lang) || r.answer,
   }));
+  return <FAQList items={items} />;
+}
+
+function FAQList({ items }: { items: { q: string; a: string }[] }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState<number | null>(0);
   if (items.length === 0) return null;
   return (
@@ -456,7 +539,7 @@ function BookSection() {
     <section id="book" className="relative py-24 md:py-32 px-6 md:px-8 bg-secondary/30" aria-label={t("book.title")}>
       <div className="max-w-3xl mx-auto">
         <SectionHeading eyebrow={t("cta.book")} title={t("book.title")} subtitle={t("book.subtitle")} />
-        <div className="glass rounded-2xl p-6 md:p-10">
+        <div className="glass-flat rounded-2xl p-6 md:p-10">
           <BookingForm />
         </div>
         <WhatsAppBookingOption />

@@ -5,7 +5,7 @@ import { SOCIALS, EMAIL, PHONE_INTL, PHONE, MAPS_URL } from "@/lib/constants";
 
 const SITE_URL = import.meta.env.VITE_SITE_URL || "https://www.sabacho.ge";
 const SITE_NAME = import.meta.env.VITE_SITE_NAME || "SABACHO Marani";
-const DEFAULT_OG_IMAGE = import.meta.env.VITE_DEFAULT_OG_IMAGE || `${SITE_URL}/logo.png`;
+const DEFAULT_OG_IMAGE = import.meta.env.VITE_DEFAULT_OG_IMAGE || `${SITE_URL}/og-image.jpg`;
 const TWITTER_HANDLE = import.meta.env.VITE_TWITTER_HANDLE || "@sabacho_marani";
 const AUTHOR = "Sabacho Marani";
 const CREATOR = "Sabacho Marani";
@@ -276,8 +276,9 @@ export function buildServiceSchema(): JsonLdEntry {
       "@type": "OfferCatalog",
       name: "Experiences",
       itemListElement: [
-        { "@type": "Offer", name: "Wine Tasting", price: "Starting from ₾50" },
-        { "@type": "Offer", name: "Supra Feast", price: "Starting from ₾100" },
+        // Starting prices — keep in sync with "exp.wine.price" / "exp.supra.price" in src/lib/i18n.tsx.
+        { "@type": "Offer", name: "Wine Tasting", priceSpecification: { "@type": "PriceSpecification", minPrice: 25, priceCurrency: "USD" } },
+        { "@type": "Offer", name: "Supra Feast", priceSpecification: { "@type": "PriceSpecification", minPrice: 60, priceCurrency: "USD" } },
         { "@type": "Offer", name: "Private Evening", price: "Starting from ₾200" },
       ],
     },

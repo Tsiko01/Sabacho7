@@ -1,7 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { CalendarClock, ImageIcon, Mail } from "lucide-react";
+import { CalendarClock, ImageIcon, Mail, Sparkles } from "lucide-react";
+import { fetchMediaMap, mediaKey } from "@/lib/gallery-media";
+import { resolveImage } from "@/lib/images";
 
 export const Route = createFileRoute("/_authenticated/admin/")({
   component: Dashboard,
@@ -23,6 +25,16 @@ function Dashboard() {
   });
   const stats = data ?? { bookings: 0, pending: 0, gallery: 0 };
 
+  // Gallery photos still served as multi-megabyte originals (optimized on the Gallery page).
+  const { data: unoptimized } = useQuery({
+    queryKey: ["admin-unoptimized-count"],
+    queryFn: async () => {
+      const [rows, media] = await Promise.all([supabase.from("gallery_images").select("image_url"), fetchMediaMap()]);
+      return (rows.data ?? []).filter((r) => mediaKey(r.image_url) && !resolveImage(r.image_url, media)?.optimized).length;
+    },
+    staleTime: 60_000,
+  });
+
   const { data: latest } = useQuery({
     queryKey: ["admin-latest-bookings"],
     queryFn: async () => {
@@ -36,6 +48,18 @@ function Dashboard() {
     <div className="max-w-6xl">
       <h1 className="font-serif text-4xl mb-2">Dashboard</h1>
       <p className="text-sm text-muted-foreground mb-8">Manage gallery and reservations.</p>
+      {unoptimized ? (
+        <Link
+          to="/admin/gallery"
+          className="mb-8 flex items-center gap-3 rounded-xl border border-gold/40 bg-gold/5 px-5 py-4 text-sm transition-colors hover:border-gold"
+        >
+          <Sparkles className="h-4 w-4 shrink-0 text-gold" aria-hidden="true" />
+          <span>
+            <span className="font-serif text-lg">{unoptimized} gallery photo{unoptimized === 1 ? " is" : "s are"} not optimized yet.</span>{" "}
+            <span className="text-muted-foreground">Open the Gallery page — optimization starts automatically on a computer.</span>
+          </span>
+        </Link>
+      ) : null}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Stat icon={<ImageIcon aria-hidden="true" />} label="Gallery" value={stats.gallery} />
         <Stat icon={<CalendarClock aria-hidden="true" />} label="Bookings" value={stats.bookings} />

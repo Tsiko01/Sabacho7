@@ -13,4 +13,26 @@ export default defineConfig({
   tanstackStart: {
     server: { entry: "server" },
   },
+  vite: {
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              // Keep the core runtime (React, TanStack, Supabase) in ONE long-cached chunk instead of
+              // ~15 tiny shared chunks that all compete for the first connection slots on mobile.
+              codeSplitting: {
+                groups: [
+                  {
+                    name: "framework",
+                    test: /[\\/]node_modules[\\/](react|react-dom|scheduler|@tanstack|@supabase)[\\/]/,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  },
 });

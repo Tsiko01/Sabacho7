@@ -9,6 +9,9 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    // Page changes restore/reset the scroll position instantly; only in-page anchor jumps are
+    // animated (CSS `scroll-behavior: smooth` in styles.css would otherwise apply to both).
+    scrollRestorationBehavior: "instant",
     defaultPreloadStaleTime: 0,
   });
 

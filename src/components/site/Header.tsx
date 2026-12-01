@@ -1,5 +1,5 @@
 import { Link, useRouter } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Menu, X, MapPin, Sun, Moon, Globe } from "lucide-react";
 import { useI18n, LANGS, type Lang } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
@@ -21,17 +21,23 @@ export function Header() {
   const router = useRouter();
   const currentPath = router.state.location.pathname;
 
+  // "Scrolled past 20px" via one IntersectionObserver on a sentinel at the top of the page —
+  // no scroll listener running on every scrolled frame.
+  const sentinel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 20);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    const el = sentinel.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([entry]) => setScrolled(!entry.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
   }, []);
 
   return (
+    <>
+    <div ref={sentinel} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 h-5 w-px" />
     <header
-      className={`fixed inset-x-0 top-0 z-40 transition-all duration-500 ${
-        scrolled ? "backdrop-blur-xl bg-background/70 border-b border-border/50" : "bg-transparent"
+      className={`fixed inset-x-0 top-0 z-40 border-b transition-[background-color,border-color] duration-500 ${
+        scrolled ? "backdrop-blur-md bg-background/80 border-border/50" : "bg-transparent border-transparent"
       }`}
     >
       <div className="max-w-7xl mx-auto flex items-center justify-between px-4 md:px-8 h-16 md:h-20">
@@ -48,6 +54,7 @@ export function Header() {
                 key={item.key + item.hash}
                 to={item.to}
                 hash={item.hash || undefined}
+                preload="intent"
                 className="text-xs uppercase tracking-[0.2em] text-foreground/80 hover:text-gold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
                 aria-current={isActive ? "page" : undefined}
               >
@@ -140,6 +147,7 @@ export function Header() {
                   key={item.key + item.hash}
                   to={item.to}
                   hash={item.hash || undefined}
+                  preload="intent"
                   onClick={() => setOpen(false)}
                   className="px-3 py-3 rounded text-sm uppercase tracking-[0.2em] hover:bg-gold/10 hover:text-gold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
                   aria-current={isActive ? "page" : undefined}
@@ -168,5 +176,6 @@ export function Header() {
         </div>
       )}
     </header>
+    </>
   );
 }
