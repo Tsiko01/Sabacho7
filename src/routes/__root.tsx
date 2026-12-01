@@ -21,6 +21,7 @@ import { OrganizationSchema } from "@/components/seo/OrganizationSchema";
 import { BookingChoice } from "@/components/site/BookingChoice";
 import { buildCanonical } from "@/lib/seo";
 import { getInitialLang } from "@/lib/lang";
+import { trackPageView } from "@/lib/analytics-client";
 
 function NotFoundComponent() {
   return (
@@ -185,6 +186,11 @@ function RootComponent() {
   const { queryClient, lang } = Route.useRouteContext();
   const pathname = useRouterState({ select: s => s.location.pathname });
   const firstRender = useRef(true);
+
+  // First-party, cookie-less page-view analytics for the admin dashboard (no-op on /admin).
+  useEffect(() => {
+    trackPageView(pathname);
+  }, [pathname]);
 
   useEffect(() => {
     if (!import.meta.env.VITE_GA_ID || typeof window === "undefined") return;

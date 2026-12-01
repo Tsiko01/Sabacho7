@@ -40,7 +40,11 @@ async function uploadVariants(dir: string, processed: ProcessedImage): Promise<M
   const paths = processed.variants.map((v) => variantPath(base, v.width));
   const results = await Promise.all(
     processed.variants.map((v, i) =>
-      bucket().upload(paths[i], v.blob, { contentType: processed.mime, cacheControl: CACHE_SECONDS, upsert: true }),
+      bucket().upload(paths[i], v.blob, {
+        contentType: processed.mime,
+        cacheControl: CACHE_SECONDS,
+        upsert: true,
+      }),
     ),
   );
   const failed = results.find((r) => r.error);
@@ -75,7 +79,11 @@ export type UploadResult = { optimized: boolean };
  */
 export async function uploadGalleryPhoto(
   file: File,
-  opts: { category: string; sortOrder: number; onStage?: (stage: "optimizing" | "uploading") => void },
+  opts: {
+    category: string;
+    sortOrder: number;
+    onStage?: (stage: "optimizing" | "uploading") => void;
+  },
 ): Promise<UploadResult> {
   opts.onStage?.("optimizing");
   let processed: ProcessedImage | null = null;
@@ -93,7 +101,10 @@ export async function uploadGalleryPhoto(
   const originalPath = `${stem}.${ext}`;
 
   const [orig, entry] = await Promise.all([
-    bucket().upload(originalPath, file, { contentType: file.type || undefined, cacheControl: CACHE_SECONDS }),
+    bucket().upload(originalPath, file, {
+      contentType: file.type || undefined,
+      cacheControl: CACHE_SECONDS,
+    }),
     processed ? uploadVariants(`variants/${stem}`, processed) : Promise.resolve(null),
   ]);
   if (orig.error) throw orig.error;
@@ -118,7 +129,9 @@ export async function uploadGalleryPhoto(
 
 async function shortHash(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(new Uint8Array(digest).slice(0, 8), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
 /**
@@ -132,7 +145,10 @@ export async function optimizeExisting(url: string): Promise<void> {
   if (!res.ok) throw new Error(`Could not download the original (HTTP ${res.status})`);
   const processed = await processImage(await res.blob(), key);
   const ref = storageRef(url);
-  const stem = ref && ref.bucket === GALLERY_BUCKET ? ref.path.replace(/\.[^./]+$/, "") : `external/${await shortHash(key)}`;
+  const stem =
+    ref && ref.bucket === GALLERY_BUCKET
+      ? ref.path.replace(/\.[^./]+$/, "")
+      : `external/${await shortHash(key)}`;
   const entry = await uploadVariants(`variants/${stem}`, processed);
   await updateMediaMap((items) => void (items[key] = entry));
 }
@@ -173,25 +189,92 @@ export async function runPool<T>(
   await Promise.all(workers);
 }
 
-export type StorageFile = { name: string; size: number; created: string; etag?: string; mimetype?: string };
+export type StorageFile = {
+  name: string;
+  size: number;
+  created: string;
+  etag?: string;
+  mimetype?: string;
+};
 
 /**
  * Original files at the root of the gallery bucket that no gallery row references (hidden rows
  * included — admins can read them). Read-only: nothing is ever deleted here.
  */
-export async function findUnreferencedFiles(rowUrls: string[]): Promise<{ unused: (StorageFile & { duplicateOf?: string })[]; total: number }> {
-  const { data, error } = await bucket().list("", { limit: 1000, sortBy: { column: "name", order: "asc" } });
+export async function findUnreferencedFiles(
+  rowUrls: string[],
+): Promise<{ unused: (StorageFile & { duplicateOf?: string })[]; total: number }> {
+  const { data, error } = await bucket().list("", {
+    limit: 1000,
+    sortBy: { column: "name", order: "asc" },
+  });
   if (error) throw error;
   const files: StorageFile[] = (data ?? [])
     .filter((o) => o.id) // folders (variants/, …) have no id
     .map((o) => {
       const meta = (o.metadata ?? {}) as { size?: number; eTag?: string; mimetype?: string };
-      return { name: o.name, size: meta.size ?? 0, created: o.created_at ?? "", etag: meta.eTag, mimetype: meta.mimetype };
+      return {
+        name: o.name,
+        size: meta.size ?? 0,
+        created: o.created_at ?? "",
+        etag: meta.eTag,
+        mimetype: meta.mimetype,
+      };
     });
-  const used = new Set(rowUrls.map((u) => storageRef(u)).filter((r) => r?.bucket === GALLERY_BUCKET).map((r) => r!.path));
-  const usedEtags = new Map(files.filter((f) => used.has(f.name) && f.etag).map((f) => [f.etag!, f.name]));
+  const used = new Set(
+    rowUrls
+      .map((u) => storageRef(u))
+      .filter((r) => r?.bucket === GALLERY_BUCKET)
+      .map((r) => r!.path),
+  );
+  const usedEtags = new Map(
+    files.filter((f) => used.has(f.name) && f.etag).map((f) => [f.etag!, f.name]),
+  );
   const unused = files
     .filter((f) => !used.has(f.name))
     .map((f) => ({ ...f, duplicateOf: f.etag ? usedEtags.get(f.etag) : undefined }));
   return { unused, total: files.length };
+}
+
+/** Size / type / upload date of every original at the bucket root (one request). */
+export async function listOriginals(): Promise<Map<string, StorageFile>> {
+  const { data, error } = await bucket().list("", {
+    limit: 1000,
+    sortBy: { column: "name", order: "asc" },
+  });
+  if (error) throw error;
+  return new Map(
+    (data ?? [])
+      .filter((o) => o.id)
+      .map((o) => {
+        const meta = (o.metadata ?? {}) as { size?: number; eTag?: string; mimetype?: string };
+        return [
+          o.name,
+          {
+            name: o.name,
+            size: meta.size ?? 0,
+            created: o.created_at ?? "",
+            etag: meta.eTag,
+            mimetype: meta.mimetype,
+          },
+        ];
+      }),
+  );
+}
+
+/** Generated web versions of one photo (width + size), read from its variants folder. */
+export async function listVariants(
+  dir: string,
+): Promise<{ width: number; size: number; name: string }[]> {
+  const { data, error } = await bucket().list(dir, { limit: 100 });
+  if (error) throw error;
+  return (data ?? [])
+    .filter((o) => o.id)
+    .map((o) => ({
+      name: o.name,
+      width: Number.parseInt(o.name, 10),
+      size: ((o.metadata ?? {}) as { size?: number }).size ?? 0,
+    }))
+    .filter((v) => v.width > 0)
+    .sort((a, b) => a.width - b.width);
 }

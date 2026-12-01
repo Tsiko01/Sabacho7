@@ -1,12 +1,37 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ExternalLink, Eye, HardDrive, ImageOff, Link as LinkIcon, Loader2, Sparkles, Square, Trash2, Upload, XCircle } from "lucide-react";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  ImageOff,
+  Images,
+  LayoutGrid,
+  Link as LinkIcon,
+  Loader2,
+  Maximize2,
+  Rows3,
+  Save,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  Upload,
+  X,
+  XCircle,
+  ExternalLink,
+} from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { OptimizedImage } from "@/components/site/OptimizedImage";
 import type { LightboxItem } from "@/components/site/Lightbox";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,117 +42,218 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { EmptyState, PageHeader, StatCard } from "@/components/admin/kit";
+import { fmtBytes, fmtDate, fmtNumber } from "@/lib/admin/format";
 import { GALLERY_CATEGORIES } from "@/lib/gallery";
-import { fetchMediaMap, mediaKey, type MediaMap } from "@/lib/gallery-media";
-import { cleanupVariants, findUnreferencedFiles, nextSortOrder, optimizeExisting, runPool, uploadGalleryPhoto } from "@/lib/gallery-admin";
-import { GALLERY_BUCKET } from "@/lib/gallery-media";
+import { fetchMediaMap, mediaKey, storageRef, type MediaMap } from "@/lib/gallery-media";
+import {
+  cleanupVariants,
+  listOriginals,
+  listVariants,
+  nextSortOrder,
+  optimizeExisting,
+  runPool,
+  uploadGalleryPhoto,
+} from "@/lib/gallery-admin";
 import { resolveImage, type ResolvedImage } from "@/lib/images";
 import { UnsupportedImageError } from "@/lib/image-processing";
 import { cn } from "@/lib/utils";
 
+type Search = { upload?: boolean };
+
 export const Route = createFileRoute("/_authenticated/admin/gallery")({
+  validateSearch: (s: Record<string, unknown>): Search => ({
+    upload: s.upload === true || s.upload === "true" ? true : undefined,
+  }),
   component: GalleryAdmin,
 });
 
-type Row = { id: string; image_url: string; alt: string | null; category: string | null; sort_order: number; active: boolean };
+type Row = {
+  id: string;
+  image_url: string;
+  alt: string | null;
+  category: string | null;
+  sort_order: number;
+  active: boolean;
+  created_at: string;
+};
 type JobStatus = "queued" | "optimizing" | "uploading" | "done" | "error";
 type Job = { name: string; status: JobStatus; note?: string };
+type Visibility = "all" | "visible" | "hidden";
+type Optim = "all" | "ready" | "original";
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 30;
 const AUTO_OPTIMIZE_STOPPED = "sabacho-auto-optimize-stopped";
-const CATEGORY_LABEL: Record<string, string> = { yard: "Yard", night: "Night", marani: "Marani", wine: "Wine" };
+const CATEGORY_LABEL: Record<string, string> = {
+  yard: "Yard",
+  night: "Night",
+  marani: "Marani",
+  wine: "Wine",
+};
 const AdminLightbox = lazy(() => import("@/components/site/Lightbox"));
 
-/* Shared SABACHO styling for shadcn primitives in the admin. */
-const field = "h-9 bg-background/40 border-border/60 text-sm focus-visible:ring-gold focus-visible:border-gold";
-const goldBtn = "bg-gold text-black hover:bg-gold hover:brightness-110 text-[10px] uppercase tracking-[0.25em]";
-const iconBtn = "h-8 w-8 rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md hover:bg-black/75";
-
 /** Storage/external photos without generated variants (local /photos use the build manifest). */
-function needsOptimization(url: string, media: MediaMap | undefined): boolean {
-  return mediaKey(url) !== null && !(resolveImage(url, media)?.optimized ?? false);
-}
+const needsOptimization = (url: string, media: MediaMap | undefined) =>
+  mediaKey(url) !== null && !(resolveImage(url, media)?.optimized ?? false);
+const fileName = (url: string) => {
+  const ref = storageRef(url);
+  if (ref) return ref.path;
+  try {
+    return decodeURIComponent(new URL(url, "https://x").pathname.split("/").pop() ?? url);
+  } catch {
+    return url;
+  }
+};
 
 function GalleryAdmin() {
   const qc = useQueryClient();
-  const [category, setCategory] = useState<string>("yard");
-  const [urlInput, setUrlInput] = useState("");
-  const [pendingDelete, setPendingDelete] = useState<Row | null>(null);
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [busy, setBusy] = useState<null | "upload" | "optimize">(null);
-  const [optimizing, setOptimizing] = useState<Set<string>>(new Set());
-  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
-  const [previewReady, setPreviewReady] = useState(false);
+  const { upload } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+
+  // ── Filters (server-side where possible) ───────────────────────────────────
+  const [q, setQ] = useState("");
+  const [qDebounced, setQDebounced] = useState("");
+  useEffect(() => {
+    const t = window.setTimeout(() => setQDebounced(q.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [q]);
+  const [cat, setCat] = useState<string>("all");
+  const [vis, setVis] = useState<Visibility>("all");
+  const [optim, setOptim] = useState<Optim>("all");
+  const [dense, setDense] = useState(false);
 
   const list = useInfiniteQuery({
-    queryKey: ["admin-gallery"],
+    queryKey: ["admin-gallery", qDebounced, cat, vis],
     initialPageParam: 0,
+    placeholderData: keepPreviousData,
     queryFn: async ({ pageParam }) => {
       const from = pageParam * PAGE_SIZE;
-      const { data, error, count } = await supabase
+      let query = supabase
         .from("gallery_images")
-        .select("id, image_url, alt, category, sort_order, active", { count: "exact" })
+        .select("id, image_url, alt, category, sort_order, active, created_at", { count: "exact" })
         .order("sort_order")
         .order("created_at")
         .range(from, from + PAGE_SIZE - 1);
+      if (cat !== "all") query = query.eq("category", cat);
+      if (vis !== "all") query = query.eq("active", vis === "visible");
+      if (qDebounced)
+        query = query.or(
+          `alt.ilike.%${qDebounced.replace(/[%,()]/g, "")}%,image_url.ilike.%${qDebounced.replace(/[%,()]/g, "")}%`,
+        );
+      const { data, error, count } = await query;
       if (error) throw error;
       return { rows: (data ?? []) as Row[], count: count ?? 0, page: pageParam };
     },
-    getNextPageParam: (last, all) => (all.length * PAGE_SIZE < last.count ? last.page + 1 : undefined),
+    getNextPageParam: (last, all) =>
+      all.length * PAGE_SIZE < last.count ? last.page + 1 : undefined,
     staleTime: 30_000,
   });
-  const rows = useMemo(() => list.data?.pages.flatMap((p) => p.rows) ?? [], [list.data]);
-  const total = list.data?.pages[0]?.count ?? 0;
-
-  const mediaQuery = useQuery({ queryKey: ["gallery-media"], queryFn: fetchMediaMap, staleTime: 30_000 });
+  const mediaQuery = useQuery({
+    queryKey: ["gallery-media"],
+    queryFn: fetchMediaMap,
+    staleTime: 30_000,
+  });
   const media = mediaQuery.data;
-
-  // Light text-only query over ALL rows, to know what still needs optimizing.
+  const originals = useQuery({
+    queryKey: ["gallery-originals"],
+    queryFn: listOriginals,
+    staleTime: 5 * 60_000,
+  });
+  // Light text-only query over ALL rows: totals and what still needs optimizing.
   const sources = useQuery({
     queryKey: ["admin-gallery-sources"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("gallery_images").select("id, image_url");
+      const { data, error } = await supabase.from("gallery_images").select("id, image_url, active");
       if (error) throw error;
-      return data as { id: string; image_url: string }[];
+      return data as { id: string; image_url: string; active: boolean }[];
     },
     staleTime: 30_000,
   });
   const pendingOptimization = useMemo(
-    () => (mediaQuery.isSuccess ? (sources.data ?? []).filter((r) => needsOptimization(r.image_url, media)) : []),
+    () =>
+      mediaQuery.isSuccess
+        ? (sources.data ?? []).filter((r) => needsOptimization(r.image_url, media))
+        : [],
     [sources.data, media, mediaQuery.isSuccess],
   );
 
-  const resolved = useMemo(() => new Map(rows.map((r) => [r.id, resolveImage(r.image_url, media)])), [rows, media]);
+  const rows = useMemo(() => {
+    const all = list.data?.pages.flatMap((p) => p.rows) ?? [];
+    if (optim === "all" || !mediaQuery.isSuccess) return all;
+    return all.filter((r) => (optim === "original") === needsOptimization(r.image_url, media));
+  }, [list.data, optim, media, mediaQuery.isSuccess]);
+  const total = list.data?.pages[0]?.count ?? 0;
+  const resolved = useMemo(
+    () => new Map(rows.map((r) => [r.id, resolveImage(r.image_url, media)])),
+    [rows, media],
+  );
 
   function refreshAll() {
-    for (const key of ["admin-gallery", "admin-gallery-sources", "gallery-media", "gallery", "admin-dashboard", "admin-unoptimized-count", "gallery-storage-audit"]) {
+    for (const key of [
+      "admin-gallery",
+      "admin-gallery-sources",
+      "gallery-media",
+      "gallery",
+      "gallery-originals",
+      "admin-dashboard-gallery",
+      "gallery-storage-audit",
+      "admin-picker-images",
+    ]) {
       qc.invalidateQueries({ queryKey: [key] });
     }
   }
 
-  // ── Uploads ────────────────────────────────────────────────────────────────
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [dragOver, setDragOver] = useState(false);
+  // ── Uploads / optimization jobs ────────────────────────────────────────────
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [busy, setBusy] = useState<null | "upload" | "optimize">(null);
+  const [uploadOpen, setUploadOpen] = useState(!!upload);
+  useEffect(() => {
+    if (upload) {
+      setUploadOpen(true);
+      navigate({ search: {}, replace: true });
+    }
+  }, [upload, navigate]);
 
-  async function uploadFiles(fileList: FileList | File[] | null) {
-    const files = Array.from(fileList ?? []).filter((f) => f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name));
+  async function uploadFiles(files: File[], category: string) {
+    files = files.filter((f) => f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name));
     if (files.length === 0 || busy) return;
     setBusy("upload");
     setJobs(files.map((f) => ({ name: f.name, status: "queued" })));
-    const update = (i: number, patch: Partial<Job>) => setJobs((js) => js.map((j, k) => (k === i ? { ...j, ...patch } : j)));
+    const update = (i: number, patch: Partial<Job>) =>
+      setJobs((js) => js.map((j, k) => (k === i ? { ...j, ...patch } : j)));
     let ok = 0;
     try {
       const base = await nextSortOrder();
-      // Two at a time: one photo is being encoded while the previous one uploads.
+      // Two at a time: one photo is encoded while the previous one uploads.
       await runPool(files, 2, async (file, i) => {
         try {
           const res = await uploadGalleryPhoto(file, {
@@ -136,75 +262,86 @@ function GalleryAdmin() {
             onStage: (stage) => update(i, { status: stage }),
           });
           ok++;
-          update(i, { status: "done", note: res.optimized ? undefined : "original only" });
+          update(i, {
+            status: "done",
+            note: res.optimized ? "web versions created" : "original only",
+          });
         } catch (e) {
-          update(i, { status: "error", note: e instanceof UnsupportedImageError ? "unsupported format (export as JPEG)" : (e as Error).message });
+          update(i, {
+            status: "error",
+            note:
+              e instanceof UnsupportedImageError
+                ? "unsupported format — export as JPEG"
+                : (e as Error).message,
+          });
         }
       });
       if (ok) toast.success(`${ok} photo${ok === 1 ? "" : "s"} uploaded`);
-      if (ok < files.length) toast.error(`${files.length - ok} upload${files.length - ok === 1 ? "" : "s"} failed`);
+      if (ok < files.length)
+        toast.error(`${files.length - ok} upload${files.length - ok === 1 ? "" : "s"} failed`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
       setBusy(null);
-      if (fileRef.current) fileRef.current.value = "";
       refreshAll();
     }
   }
 
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    void uploadFiles(e.dataTransfer.files);
-  };
-
-  // ── Add from URL ───────────────────────────────────────────────────────────
   const addFromUrl = useMutation({
-    mutationFn: async (url: string) => {
-      const { error } = await supabase.from("gallery_images").insert({ image_url: url, category, sort_order: await nextSortOrder() });
+    mutationFn: async ({ url, category }: { url: string; category: string }) => {
+      const { error } = await supabase
+        .from("gallery_images")
+        .insert({ image_url: url, category, sort_order: await nextSortOrder() });
       if (error) throw error;
-      if (mediaKey(url)) {
-        try {
-          await optimizeExisting(url);
-          return true;
-        } catch {
-          return false; // e.g. the remote host blocks cross-origin downloads
-        }
+      if (!mediaKey(url)) return true;
+      try {
+        await optimizeExisting(url);
+        return true;
+      } catch {
+        return false; // the remote host blocks cross-origin downloads
       }
-      return true;
     },
     onSuccess: (optimized) => {
-      toast.success(optimized ? "Added" : "Added — this host does not allow optimization, the original will be used");
-      setUrlInput("");
+      toast.success(
+        optimized
+          ? "Photo added"
+          : "Added — this host does not allow optimization, the original is used",
+      );
       refreshAll();
     },
     onError: (e) => toast.error((e as Error).message),
   });
 
-  // ── Optimize existing photos ───────────────────────────────────────────────
   const stopRef = useRef(false);
   async function optimizeAll() {
     const todo = pendingOptimization;
     if (todo.length === 0 || busy) return;
     stopRef.current = false;
     setBusy("optimize");
-    setJobs(todo.map((r) => ({ name: decodeURIComponent((mediaKey(r.image_url) ?? r.id).split("/").pop() ?? r.id), status: "queued" })));
-    const update = (i: number, patch: Partial<Job>) => setJobs((js) => js.map((j, k) => (k === i ? { ...j, ...patch } : j)));
+    setJobs(todo.map((r) => ({ name: fileName(r.image_url), status: "queued" })));
+    const update = (i: number, patch: Partial<Job>) =>
+      setJobs((js) => js.map((j, k) => (k === i ? { ...j, ...patch } : j)));
     let ok = 0;
-    await runPool(todo, 2, async (r, i) => {
-      update(i, { status: "optimizing" });
-      try {
-        await optimizeExisting(r.image_url);
-        ok++;
-        update(i, { status: "done" });
-      } catch (e) {
-        update(i, { status: "error", note: (e as Error).message });
-      }
-    }, () => stopRef.current);
+    await runPool(
+      todo,
+      2,
+      async (r, i) => {
+        update(i, { status: "optimizing" });
+        try {
+          await optimizeExisting(r.image_url);
+          ok++;
+          update(i, { status: "done" });
+        } catch (e) {
+          update(i, { status: "error", note: (e as Error).message });
+        }
+      },
+      () => stopRef.current,
+    );
     setBusy(null);
     refreshAll();
     if (stopRef.current) toast.message(`Stopped — ${ok} of ${todo.length} photos optimized`);
-    else toast[ok === todo.length ? "success" : "error"](`${ok} of ${todo.length} photos optimized`);
+    else
+      toast[ok === todo.length ? "success" : "error"](`${ok} of ${todo.length} photos optimized`);
   }
   function stopOptimizing() {
     stopRef.current = true;
@@ -214,8 +351,7 @@ function GalleryAdmin() {
       /* private mode */
     }
   }
-
-  // The one-time optimization of older uploads starts by itself on desktop admin sessions
+  // The one-time optimization of older uploads starts by itself on desktop sessions
   // (visible progress, can be stopped). Phones and data-saver connections keep the button.
   const autoStarted = useRef(false);
   useEffect(() => {
@@ -234,34 +370,37 @@ function GalleryAdmin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingOptimization.length, busy]);
 
-  async function optimizeOne(row: Row) {
-    setOptimizing((s) => new Set(s).add(row.id));
-    try {
-      await optimizeExisting(row.image_url);
-      toast.success("Photo optimized");
-      refreshAll();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setOptimizing((s) => {
-        const n = new Set(s);
-        n.delete(row.id);
-        return n;
-      });
-    }
-  }
-
-  // ── Delete ─────────────────────────────────────────────────────────────────
-  const del = useMutation({
-    mutationFn: async (row: Row) => {
-      const { error } = await supabase.from("gallery_images").delete().eq("id", row.id);
+  // ── Edits / deletes ────────────────────────────────────────────────────────
+  const update = useMutation({
+    mutationFn: async ({ ids, changes }: { ids: string[]; changes: Partial<Row> }) => {
+      const { error } = await supabase.from("gallery_images").update(changes).in("id", ids);
       if (error) throw error;
-      // The original file is kept; only regenerable variants are removed.
-      await cleanupVariants(row.image_url).catch((e) => console.warn("[gallery] variant cleanup skipped", e));
     },
-    onSuccess: () => {
-      toast.success("Deleted");
+    onSuccess: (_, v) => {
+      toast.success(v.ids.length > 1 ? `${v.ids.length} photos updated` : "Saved");
+      refreshAll();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+  const [pendingDelete, setPendingDelete] = useState<Row[] | null>(null);
+  const del = useMutation({
+    mutationFn: async (list: Row[]) => {
+      for (const row of list) {
+        const { error } = await supabase.from("gallery_images").delete().eq("id", row.id);
+        if (error) throw error;
+        // The original file is kept; only regenerable web versions are removed.
+        await cleanupVariants(row.image_url).catch((e) =>
+          console.warn("[gallery] variant cleanup skipped", e),
+        );
+      }
+    },
+    onSuccess: (_, list) => {
+      toast.success(list.length > 1 ? `${list.length} photos deleted` : "Photo deleted", {
+        description: "The original files are kept in storage.",
+      });
       setPendingDelete(null);
+      setSelected(new Set());
+      setDetailId(null);
       refreshAll();
     },
     onError: (e) => {
@@ -270,22 +409,34 @@ function GalleryAdmin() {
     },
   });
 
-  // ── Incremental loading ────────────────────────────────────────────────────
-  const sentinel = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
-  useEffect(() => {
-    if (!hasNextPage || !sentinel.current || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver((e) => e[0]?.isIntersecting && !isFetchingNextPage && fetchNextPage(), { rootMargin: "600px 0px" });
-    io.observe(sentinel.current);
-    return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
-
-  // ── Preview ────────────────────────────────────────────────────────────────
+  // ── Selection, details, preview ────────────────────────────────────────────
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const selectedRows = rows.filter((r) => selected.has(r.id));
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const detail = rows.find((r) => r.id === detailId) ?? null;
+  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
+  const [previewReady, setPreviewReady] = useState(false);
   const previewItems: LightboxItem[] = useMemo(
     () =>
       rows.flatMap((r) => {
         const image = resolved.get(r.id);
-        return image ? [{ id: r.id, image, alt: r.alt || "Gallery photo", caption: CATEGORY_LABEL[r.category ?? ""] ?? r.category ?? "" }] : [];
+        return image
+          ? [
+              {
+                id: r.id,
+                image,
+                alt: r.alt || "Gallery photo",
+                caption: CATEGORY_LABEL[r.category ?? ""] ?? r.category ?? "",
+              },
+            ]
+          : [];
       }),
     [rows, resolved],
   );
@@ -296,447 +447,1120 @@ function GalleryAdmin() {
     setPreviewIdx(i);
   };
 
-  const done = jobs.filter((j) => j.status === "done" || j.status === "error").length;
+  // Infinite loading
+  const sentinel = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+  useEffect(() => {
+    if (!hasNextPage || !sentinel.current || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (e) => e[0]?.isIntersecting && !isFetchingNextPage && fetchNextPage(),
+      { rootMargin: "600px 0px" },
+    );
+    io.observe(sentinel.current);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  const visibleCount = (sources.data ?? []).filter((r) => r.active).length;
+  const originalsBytes = useMemo(
+    () => [...(originals.data?.values() ?? [])].reduce((s, f) => s + f.size, 0),
+    [originals.data],
+  );
+  const filtersActive = qDebounced || cat !== "all" || vis !== "all" || optim !== "all";
 
   return (
-    <TooltipProvider delayDuration={200}>
-      <div className="max-w-6xl">
-        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="text-[10px] uppercase tracking-[0.4em] text-gold">Media</div>
-            <h1 className="mt-1 font-serif text-4xl">Gallery</h1>
-            <p className="text-sm text-muted-foreground">Add, remove and order photos shown on the public Gallery page.</p>
-          </div>
-          <div className="flex gap-2 text-[10px] uppercase tracking-[0.25em]">
-            <Badge variant="outline" className="rounded-full border-border/60 px-3 py-1 font-normal text-muted-foreground">{total} photos</Badge>
-            {mediaQuery.isSuccess && sources.isSuccess && (
-              <Badge variant="outline" className="rounded-full border-gold/40 px-3 py-1 font-normal text-gold">
-                {(sources.data?.length ?? 0) - pendingOptimization.length} optimized
-              </Badge>
-            )}
-          </div>
+    <>
+      <PageHeader
+        eyebrow="Content"
+        title="Gallery"
+        description="Photos on the public Gallery page. Originals are always kept; visitors receive fast web versions."
+        actions={
+          <Button size="sm" onClick={() => setUploadOpen(true)} disabled={busy !== null}>
+            <Upload aria-hidden="true" /> Upload photos
+          </Button>
+        }
+      />
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Photos"
+          icon={<Images />}
+          value={fmtNumber(sources.data?.length)}
+          loading={sources.isPending}
+          hint={`${visibleCount} visible on the website`}
+        />
+        <StatCard
+          label="Web-ready"
+          icon={<Sparkles />}
+          value={
+            sources.data && mediaQuery.isSuccess
+              ? `${sources.data.length - pendingOptimization.length} / ${sources.data.length}`
+              : "—"
+          }
+          loading={sources.isPending || mediaQuery.isPending}
+          hint={
+            pendingOptimization.length
+              ? `${pendingOptimization.length} still full-size`
+              : "All photos optimized"
+          }
+          accent={pendingOptimization.length > 0}
+        />
+        <StatCard
+          label="Uploaded originals"
+          icon={<Square />}
+          value={fmtBytes(originalsBytes)}
+          loading={originals.isPending}
+          hint={`${originals.data?.size ?? 0} files in storage`}
+        />
+        <StatCard
+          label="Categories"
+          icon={<LayoutGrid />}
+          value={GALLERY_CATEGORIES.length}
+          hint={GALLERY_CATEGORIES.map((c) => CATEGORY_LABEL[c]).join(" · ")}
+        />
+      </div>
+
+      {(pendingOptimization.length > 0 || jobs.length > 0) && (
+        <JobsPanel
+          className="mt-4"
+          jobs={jobs}
+          busy={busy}
+          pending={pendingOptimization.length}
+          onOptimize={optimizeAll}
+          onStop={stopOptimizing}
+          onDismiss={() => setJobs([])}
+        />
+      )}
+
+      {/* Toolbar */}
+      <div className="admin-rise sticky top-14 z-10 mt-6 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-background/85 p-2 backdrop-blur-md">
+        <div className="relative min-w-52 flex-1">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search alt text or file name…"
+            className="h-8 border-border bg-card/60 pl-8 text-sm"
+            aria-label="Search photos"
+          />
         </div>
-
-        {pendingOptimization.length > 0 && busy !== "optimize" && (
-          <Alert className="mb-6 border-gold/40 bg-gold/5 [&>svg]:text-gold">
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-            <AlertTitle className="font-serif text-lg font-normal">
-              {pendingOptimization.length} photo{pendingOptimization.length === 1 ? " is" : "s are"} still served as full-size originals
-            </AlertTitle>
-            <AlertDescription className="flex flex-wrap items-center justify-between gap-3 text-muted-foreground">
-              <span>Camera originals are several megabytes each. Generate fast web versions — the originals stay untouched.</span>
-              <Button type="button" size="sm" onClick={optimizeAll} disabled={busy !== null} className={goldBtn}>
-                <Sparkles aria-hidden="true" /> Optimize now
-              </Button>
-            </AlertDescription>
-          </Alert>
-        )}
-
-        <div className="mb-8 grid gap-3 md:grid-cols-2">
-          <div
-            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={onDrop}
-            className={cn(
-              "relative flex flex-col justify-between gap-4 rounded-xl border border-dashed p-6 transition-colors",
-              dragOver ? "border-gold bg-gold/5" : "border-border/60 hover:border-gold/60",
-            )}
+        <FilterSelect
+          value={cat}
+          onChange={setCat}
+          label="Category"
+          options={[
+            ["all", "All categories"],
+            ...GALLERY_CATEGORIES.map((c) => [c, CATEGORY_LABEL[c]] as [string, string]),
+          ]}
+        />
+        <FilterSelect
+          value={vis}
+          onChange={(v) => setVis(v as Visibility)}
+          label="Visibility"
+          options={[
+            ["all", "Visible & hidden"],
+            ["visible", "Visible"],
+            ["hidden", "Hidden"],
+          ]}
+        />
+        <FilterSelect
+          value={optim}
+          onChange={(v) => setOptim(v as Optim)}
+          label="Optimization"
+          options={[
+            ["all", "Any format"],
+            ["ready", "Web-ready"],
+            ["original", "Original only"],
+          ]}
+        />
+        <div
+          className="flex rounded-lg border border-border bg-card/60 p-0.5"
+          role="group"
+          aria-label="Grid density"
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn("h-7 w-7", !dense && "bg-accent")}
+            onClick={() => setDense(false)}
+            aria-pressed={!dense}
+            aria-label="Large thumbnails"
           >
-            <label className="flex cursor-pointer items-center gap-4">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-gold/30 bg-gold/10 text-gold">
-                {busy === "upload" ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Upload className="h-5 w-5" aria-hidden="true" />}
-              </span>
-              <span>
-                <span className="block font-serif text-lg">{busy === "upload" ? "Uploading…" : "Upload images"}</span>
-                <span className="block text-xs text-muted-foreground">Drop files here or click. JPG, PNG or WEBP — optimized automatically.</span>
-              </span>
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                accept="image/*"
-                className="sr-only"
-                disabled={busy !== null}
-                onChange={(e) => void uploadFiles(e.target.files)}
-                aria-label="Upload gallery images"
-              />
-            </label>
-            <div className="flex items-center gap-3">
-              <Label htmlFor="gallery-category" className="text-[10px] uppercase tracking-[0.25em] text-muted-foreground">Category</Label>
-              <Select value={category} onValueChange={setCategory}>
-                <SelectTrigger id="gallery-category" className={cn(field, "max-w-[160px]")} aria-label="Category for new photos">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {GALLERY_CATEGORIES.map((c) => <SelectItem key={c} value={c}>{CATEGORY_LABEL[c]}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <form
-            className="flex flex-col gap-3 rounded-xl border border-border/60 p-6"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (urlInput.trim()) addFromUrl.mutate(urlInput.trim());
-            }}
+            <Rows3 />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn("h-7 w-7", dense && "bg-accent")}
+            onClick={() => setDense(true)}
+            aria-pressed={dense}
+            aria-label="Small thumbnails"
           >
-            <div className="flex items-center gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-gold/30 bg-gold/10 text-gold" aria-hidden="true">
-                <LinkIcon className="h-5 w-5" />
-              </span>
-              <span>
-                <span className="block font-serif text-lg">Add from URL</span>
-                <span className="block text-xs text-muted-foreground">Paste an image URL. Uses the category on the left.</span>
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Label htmlFor="gallery-url-input" className="sr-only">Image URL</Label>
-              <Input id="gallery-url-input" className={field} placeholder="https://…" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
-              <Button type="submit" disabled={addFromUrl.isPending || !urlInput.trim()} className={cn(goldBtn, "h-9 px-4")}>
-                {addFromUrl.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : "Add"}
-              </Button>
-            </div>
-          </form>
+            <LayoutGrid />
+          </Button>
         </div>
+      </div>
 
-        {jobs.length > 0 && (
-          <div className="mb-8 rounded-xl border border-border/60 bg-card p-5" aria-live="polite">
-            <div className="mb-3 flex items-center justify-between text-xs">
-              <span className="uppercase tracking-[0.25em] text-muted-foreground">{busy === "optimize" || jobs.every((j) => !j.status.startsWith("up")) ? "Optimization" : "Upload"} progress</span>
-              <span className="flex items-center gap-3">
-                {busy === "optimize" && (
-                  <Button type="button" variant="ghost" size="sm" onClick={stopOptimizing} className="h-7 px-2 text-[10px] uppercase tracking-[0.2em] text-muted-foreground hover:text-foreground">
-                    <Square aria-hidden="true" /> Stop
-                  </Button>
-                )}
-                <span className="tabular-nums text-gold">{done} / {jobs.length}</span>
-              </span>
-            </div>
-            <Progress value={(done / jobs.length) * 100} className="h-1.5 bg-gold/15 [&>div]:bg-gold" />
-            <ul className="mt-4 grid max-h-48 gap-1.5 overflow-y-auto text-xs sm:grid-cols-2">
-              {jobs.map((j, i) => (
-                <li key={i} className="flex items-center gap-2 truncate">
-                  {j.status === "done" ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
-                    : j.status === "error" ? <XCircle className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />
-                    : j.status === "queued" ? <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-border" aria-hidden="true" />
-                    : <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-gold" aria-hidden="true" />}
-                  <span className="truncate">{j.name}</span>
-                  <span className="ml-auto shrink-0 text-muted-foreground">{j.note ?? j.status}</span>
-                </li>
+      {/* Bulk actions */}
+      {selected.size > 0 && (
+        <div className="admin-rise fixed inset-x-0 bottom-4 z-30 mx-auto flex w-[min(720px,calc(100%-2rem))] flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-popover/95 px-3 py-2.5 shadow-2xl backdrop-blur-md">
+          <span className="mr-1 text-sm font-medium">{selected.size} selected</span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="border-border"
+            onClick={() => update.mutate({ ids: [...selected], changes: { active: true } })}
+          >
+            <Eye /> Show
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="border-border"
+            onClick={() => update.mutate({ ids: [...selected], changes: { active: false } })}
+          >
+            <EyeOff /> Hide
+          </Button>
+          <Select
+            onValueChange={(c) => update.mutate({ ids: [...selected], changes: { category: c } })}
+          >
+            <SelectTrigger
+              className="h-8 w-[150px] border-border text-xs"
+              aria-label="Set category"
+            >
+              <SelectValue placeholder="Set category…" />
+            </SelectTrigger>
+            <SelectContent>
+              {GALLERY_CATEGORIES.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {CATEGORY_LABEL[c]}
+                </SelectItem>
               ))}
-            </ul>
-            {!busy && (
-              <div className="mt-3 flex justify-end">
-                <Button type="button" variant="ghost" size="sm" onClick={() => setJobs([])} className="text-[10px] uppercase tracking-[0.25em] text-muted-foreground">Dismiss</Button>
-              </div>
-            )}
-          </div>
-        )}
+            </SelectContent>
+          </Select>
+          <Button
+            variant="outline"
+            size="sm"
+            className="border-destructive/40 text-destructive hover:bg-destructive/10"
+            onClick={() => setPendingDelete(selectedRows)}
+          >
+            <Trash2 /> Delete
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            onClick={() => setSelected(new Set())}
+          >
+            <X /> Clear
+          </Button>
+        </div>
+      )}
 
+      {/* Grid */}
+      <div className="mt-4">
         {list.isPending ? (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
-            {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="aspect-[3/4] rounded-xl bg-gold/10" />)}
+          <div
+            className={cn(
+              "grid gap-3",
+              dense
+                ? "grid-cols-3 sm:grid-cols-4 lg:grid-cols-6"
+                : "grid-cols-2 md:grid-cols-3 xl:grid-cols-4",
+            )}
+          >
+            {Array.from({ length: 8 }, (_, i) => (
+              <Skeleton key={i} className="aspect-[4/5] rounded-xl bg-muted" />
+            ))}
           </div>
+        ) : list.error ? (
+          <p className="text-sm text-destructive">{(list.error as Error).message}</p>
         ) : rows.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border/60 p-14 text-center">
-            <h3 className="font-serif text-2xl">No gallery images yet</h3>
-            <p className="mt-2 text-sm text-muted-foreground">Upload or add photos to build the public gallery.</p>
-          </div>
+          <EmptyState
+            icon={<Images />}
+            title={filtersActive ? "No photos match these filters" : "No gallery photos yet"}
+            description={
+              filtersActive
+                ? "Try a different search or filter."
+                : "Upload photos to build the public gallery."
+            }
+            action={
+              filtersActive ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setQ("");
+                    setCat("all");
+                    setVis("all");
+                    setOptim("all");
+                  }}
+                >
+                  Reset filters
+                </Button>
+              ) : (
+                <Button size="sm" onClick={() => setUploadOpen(true)}>
+                  <Upload /> Upload photos
+                </Button>
+              )
+            }
+          />
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
+            <div
+              className={cn(
+                "grid gap-3",
+                dense
+                  ? "grid-cols-3 sm:grid-cols-4 lg:grid-cols-6"
+                  : "grid-cols-2 md:grid-cols-3 xl:grid-cols-4",
+              )}
+            >
               {rows.map((r) => (
-                <GalleryTile
+                <PhotoCard
                   key={r.id}
                   row={r}
                   image={resolved.get(r.id) ?? null}
+                  size={originals.data?.get(storageRef(r.image_url)?.path ?? "")?.size}
+                  dense={dense}
                   mediaReady={mediaQuery.isSuccess}
-                  optimizing={optimizing.has(r.id) || busy === "optimize"}
+                  selected={selected.has(r.id)}
+                  onSelect={() => toggle(r.id)}
+                  onOpen={() => setDetailId(r.id)}
                   onPreview={() => openPreview(r.id)}
-                  onOptimize={() => optimizeOne(r)}
-                  onDelete={() => setPendingDelete(r)}
-                  onSaved={refreshAll}
                 />
               ))}
             </div>
-            {hasNextPage && (
-              <div ref={sentinel} className="mt-8 flex justify-center">
-                <Button type="button" variant="outline" onClick={() => fetchNextPage()} disabled={isFetchingNextPage}
-                  className="rounded-full border-gold/50 bg-transparent px-8 text-[10px] uppercase tracking-[0.3em] text-gold hover:bg-gold hover:text-black">
-                  {isFetchingNextPage ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
-                  Load more · {total - rows.length}
-                </Button>
-              </div>
-            )}
+            <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                Showing {rows.length} of {total}
+              </span>
+              {hasNextPage && (
+                <div ref={sentinel}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="border-border"
+                    onClick={() => fetchNextPage()}
+                    disabled={isFetchingNextPage}
+                  >
+                    {isFetchingNextPage && <Loader2 className="animate-spin" />} Load more
+                  </Button>
+                </div>
+              )}
+            </div>
           </>
         )}
-
-        <StorageCheck urls={(sources.data ?? []).map((r) => r.image_url)} ready={sources.isSuccess} />
-
-        <AlertDialog open={!!pendingDelete} onOpenChange={(o) => !o && setPendingDelete(null)}>
-          <AlertDialogContent className="border-gold/30">
-            <AlertDialogHeader>
-              <AlertDialogTitle className="font-serif text-2xl font-normal">Delete this image?</AlertDialogTitle>
-              <AlertDialogDescription>
-                It will no longer appear in the public gallery. The original file is kept in storage. This action can't be undone.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel className="text-xs uppercase tracking-[0.2em]">Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (pendingDelete) del.mutate(pendingDelete);
-                }}
-                disabled={del.isPending}
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90 text-xs uppercase tracking-[0.2em]"
-              >
-                {del.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : null} Delete
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-
-        {previewReady && (
-          <Suspense fallback={null}>
-            <AdminLightbox
-              items={previewItems}
-              index={previewIdx}
-              onIndexChange={setPreviewIdx}
-              onClose={() => setPreviewIdx(null)}
-              footer={(item) => (
-                <a href={item.image.original} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.25em] text-white hover:text-gold">
-                  Open original <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  {item.image.width ? <span className="tracking-normal text-white/50">{item.image.width}×{item.image.height}</span> : null}
-                </a>
-              )}
-            />
-          </Suspense>
-        )}
       </div>
-    </TooltipProvider>
+
+      <UploadDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        busy={busy}
+        jobs={jobs}
+        onUpload={uploadFiles}
+        onAddUrl={(url, category) => addFromUrl.mutateAsync({ url, category })}
+        adding={addFromUrl.isPending}
+      />
+
+      <PhotoSheet
+        row={detail}
+        image={detail ? (resolved.get(detail.id) ?? null) : null}
+        media={media}
+        original={
+          detail ? originals.data?.get(storageRef(detail.image_url)?.path ?? "") : undefined
+        }
+        onClose={() => setDetailId(null)}
+        onSave={(changes) => detail && update.mutate({ ids: [detail.id], changes })}
+        saving={update.isPending}
+        onDelete={() => detail && setPendingDelete([detail])}
+        onPreview={() => detail && openPreview(detail.id)}
+        onOptimize={async () => {
+          if (!detail) return;
+          try {
+            await optimizeExisting(detail.image_url);
+            toast.success("Web versions created");
+            refreshAll();
+          } catch (e) {
+            toast.error((e as Error).message);
+          }
+        }}
+      />
+
+      <AlertDialog open={!!pendingDelete} onOpenChange={(o) => !o && setPendingDelete(null)}>
+        <AlertDialogContent className="border-border bg-popover">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {pendingDelete && pendingDelete.length > 1
+                ? `Delete ${pendingDelete.length} photos?`
+                : "Delete this photo?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDelete && pendingDelete.length > 1 ? "They" : "It"} will disappear from the
+              public gallery. The original file
+              {pendingDelete && pendingDelete.length > 1 ? "s stay" : " stays"} in storage; only the
+              generated web versions are removed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                if (pendingDelete) del.mutate(pendingDelete);
+              }}
+              disabled={del.isPending}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {del.isPending && <Loader2 className="animate-spin" />} Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {previewReady && (
+        <Suspense fallback={null}>
+          <AdminLightbox
+            items={previewItems}
+            index={previewIdx}
+            onIndexChange={setPreviewIdx}
+            onClose={() => setPreviewIdx(null)}
+            footer={(item) => (
+              <a
+                href={item.image.original}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.25em] text-white hover:text-gold"
+              >
+                Open original <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                {item.image.width ? (
+                  <span className="tracking-normal text-white/50">
+                    {item.image.width}×{item.image.height}
+                  </span>
+                ) : null}
+              </a>
+            )}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }
 
-function GalleryTile({
+function FilterSelect({
+  value,
+  onChange,
+  label,
+  options,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  options: [string, string][];
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger
+        className={cn(
+          "h-8 w-[150px] border-border bg-card/60 text-xs",
+          value !== "all" && "border-primary/40 text-primary",
+        )}
+        aria-label={label}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(([v, l]) => (
+          <SelectItem key={v} value={v}>
+            {l}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function PhotoCard({
   row,
   image,
+  size,
+  dense,
   mediaReady,
-  optimizing,
+  selected,
+  onSelect,
+  onOpen,
   onPreview,
-  onOptimize,
-  onDelete,
-  onSaved,
 }: {
   row: Row;
   image: ResolvedImage | null;
+  size?: number;
+  dense: boolean;
   mediaReady: boolean;
-  optimizing: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
   onPreview: () => void;
-  onOptimize: () => void;
-  onDelete: () => void;
-  onSaved: () => void;
 }) {
-  const [alt, setAlt] = useState(row.alt ?? "");
-  const [active, setActive] = useState(row.active);
-  const [order, setOrder] = useState(row.sort_order);
-  const [category, setCategory] = useState<string>(row.category ?? "yard");
-  // Originals are multi-megabyte: only download one when the admin explicitly asks.
-  const [showOriginal, setShowOriginal] = useState(false);
-  const dirty = alt !== (row.alt ?? "") || active !== row.active || order !== row.sort_order || category !== (row.category ?? "yard");
-
-  const save = useMutation({
-    mutationFn: async () => {
-      const { error } = await supabase.from("gallery_images").update({ alt, active, sort_order: order, category }).eq("id", row.id);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      toast.success("Saved");
-      onSaved();
-    },
-    onError: (e) => toast.error((e as Error).message),
-  });
-
   const optimized = image?.optimized ?? false;
-  const canOptimize = mediaReady && !optimized && mediaKey(row.image_url) !== null;
-
   return (
-    <article className={cn("group overflow-hidden rounded-xl border bg-card transition-colors", active ? "border-border/60 hover:border-gold/40" : "border-dashed border-border/60 opacity-80")}>
-      <div className="relative aspect-square overflow-hidden bg-secondary/40">
-        {image && (optimized || showOriginal) ? (
-          <button type="button" onClick={onPreview} aria-label={`Preview ${row.alt || "photo"}`} className="block h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold">
+    <article
+      className={cn(
+        "group admin-rise overflow-hidden rounded-xl border bg-card/80 transition-all",
+        selected
+          ? "border-primary ring-1 ring-primary/50"
+          : "border-border hover:border-primary/30",
+        !row.active && "opacity-70",
+      )}
+    >
+      <div className="relative aspect-[4/5] overflow-hidden bg-muted">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="block h-full w-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          aria-label={`Details for ${row.alt || fileName(row.image_url)}`}
+        >
+          {image && optimized ? (
             <OptimizedImage
               src={image}
               alt={row.alt ?? ""}
-              sizes="(min-width: 1024px) 260px, (min-width: 768px) 30vw, 46vw"
+              sizes={dense ? "180px" : "(min-width: 1280px) 300px, (min-width: 768px) 30vw, 46vw"}
               maxWidth={960}
-              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
             />
-          </button>
-        ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4 text-center">
-            {mediaReady ? (
-              <>
-                <ImageOff className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
-                <span className="text-[10px] uppercase tracking-[0.25em] text-muted-foreground">Full-size original</span>
-                <div className="flex flex-wrap justify-center gap-2">
-                  {canOptimize && (
-                    <Button type="button" size="sm" onClick={onOptimize} disabled={optimizing} className={cn(goldBtn, "h-7 px-3")}>
-                      {optimizing ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Sparkles aria-hidden="true" />} Optimize
-                    </Button>
-                  )}
-                  <Button type="button" size="sm" variant="outline" onClick={() => setShowOriginal(true)} className="h-7 px-3 text-[10px] uppercase tracking-[0.2em]">
-                    <Eye aria-hidden="true" /> Show
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <Skeleton className="h-full w-full bg-gold/10" />
+          ) : (
+            <span className="flex h-full flex-col items-center justify-center gap-2 p-3 text-center">
+              {mediaReady ? (
+                <ImageOff className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+              ) : (
+                <Loader2
+                  className="h-5 w-5 animate-spin text-muted-foreground"
+                  aria-hidden="true"
+                />
+              )}
+              {!dense && mediaReady && (
+                <span className="text-[11px] text-muted-foreground">
+                  Full-size original — not downloaded to save data
+                </span>
+              )}
+            </span>
+          )}
+        </button>
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-2">
+          <span className="pointer-events-auto">
+            <Checkbox
+              checked={selected}
+              onCheckedChange={onSelect}
+              aria-label="Select photo"
+              className={cn(
+                "h-5 w-5 rounded-md border-white/50 bg-black/40 backdrop-blur transition-opacity",
+                selected
+                  ? "opacity-100"
+                  : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100",
+              )}
+            />
+          </span>
+          <div className="flex flex-col items-end gap-1">
+            {!dense && (
+              <span className="rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur">
+                {CATEGORY_LABEL[row.category ?? ""] ?? row.category ?? "—"}
+              </span>
+            )}
+            {!row.active && (
+              <span className="rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white/80 backdrop-blur">
+                Hidden
+              </span>
             )}
           </div>
+        </div>
+        {optimized && (
+          <button
+            type="button"
+            onClick={onPreview}
+            className="absolute bottom-2 right-2 grid h-7 w-7 place-items-center rounded-md bg-black/55 text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+            aria-label="Full-screen preview"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
         )}
-
-        <div className="pointer-events-none absolute left-2 top-2 flex flex-wrap gap-1">
-          <Badge className="rounded-full border-white/15 bg-black/60 px-2 py-0.5 text-[9px] font-normal uppercase tracking-[0.3em] text-white backdrop-blur hover:bg-black/60">
-            {CATEGORY_LABEL[row.category ?? ""] ?? row.category ?? "—"}
-          </Badge>
-          {!row.active && (
-            <Badge className="rounded-full border-transparent bg-muted px-2 py-0.5 text-[9px] font-normal uppercase tracking-[0.2em] text-muted-foreground hover:bg-muted">Hidden</Badge>
-          )}
-        </div>
-
-        <div className="absolute right-2 top-2 flex gap-1">
+      </div>
+      {!dense && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-[11px]">
+          <div className="min-w-0">
+            <div className="truncate text-[12.5px] font-medium text-foreground">
+              {row.alt || <span className="text-muted-foreground">No description</span>}
+            </div>
+            <div className="truncate text-muted-foreground tabular-nums">
+              {image?.width ? `${image.width}×${image.height}` : "Size unknown"}
+              {size ? ` · ${fmtBytes(size)}` : ""}
+            </div>
+          </div>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button type="button" size="icon" variant="ghost" onClick={onDelete} aria-label="Delete image" className={cn(iconBtn, "text-destructive hover:bg-destructive hover:text-white")}>
-                <Trash2 aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent className="bg-popover text-popover-foreground border border-border/60">Delete</TooltipContent>
-          </Tooltip>
-        </div>
-
-        {optimized && image?.width ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full border border-gold/30 bg-black/60 px-2 py-0.5 text-[9px] uppercase tracking-[0.2em] text-gold backdrop-blur">
-                <Sparkles className="h-3 w-3" aria-hidden="true" /> Web-ready
+              <span
+                className={cn(
+                  "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
+                  optimized
+                    ? "bg-[var(--admin-success)]/12 text-[var(--admin-success)]"
+                    : "bg-[var(--admin-warning)]/12 text-[var(--admin-warning)]",
+                )}
+              >
+                {optimized ? "Web-ready" : "Original"}
               </span>
             </TooltipTrigger>
-            <TooltipContent className="bg-popover text-popover-foreground border border-border/60">
-              Original {image.width}×{image.height}. Visitors receive resized WebP versions.
+            <TooltipContent className="max-w-56 border border-border bg-popover text-popover-foreground">
+              {optimized
+                ? "Visitors receive resized WebP versions; the original is kept untouched."
+                : "Visitors download the full-size original. Optimize it for faster loading."}
             </TooltipContent>
           </Tooltip>
-        ) : null}
-      </div>
-
-      <div className="space-y-2 p-3">
-        <Label htmlFor={`gallery-alt-${row.id}`} className="sr-only">Alt text</Label>
-        <Input id={`gallery-alt-${row.id}`} className={cn(field, "h-8 text-xs")} placeholder="Alt text (describe the photo)" value={alt} onChange={(e) => setAlt(e.target.value)} />
-        <Select value={category} onValueChange={setCategory}>
-          <SelectTrigger className={cn(field, "h-8 text-xs")} aria-label="Image category">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {GALLERY_CATEGORIES.map((c) => <SelectItem key={c} value={c}>{CATEGORY_LABEL[c]}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <div className="flex items-center gap-2">
-          <Label htmlFor={`gallery-order-${row.id}`} className="sr-only">Sort order</Label>
-          <Input id={`gallery-order-${row.id}`} className={cn(field, "h-8 text-xs")} type="number" placeholder="Order" value={order} onChange={(e) => setOrder(Number(e.target.value))} />
-          <div className="flex items-center gap-1.5">
-            <Switch id={`gallery-active-${row.id}`} checked={active} onCheckedChange={setActive} className="data-[state=checked]:bg-gold" />
-            <Label htmlFor={`gallery-active-${row.id}`} className="text-[10px] uppercase tracking-widest">Active</Label>
-          </div>
         </div>
-        <Button
-          type="button"
-          onClick={() => save.mutate()}
-          disabled={!dirty || save.isPending}
-          className={cn(goldBtn, "h-8 w-full disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100")}
-        >
-          {save.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : null} Save
-        </Button>
-      </div>
+      )}
     </article>
   );
 }
 
-/**
- * Read-only report of original files in the gallery bucket that no gallery photo uses
- * (hidden photos included). Nothing is deleted here.
- */
-function StorageCheck({ urls, ready }: { urls: string[]; ready: boolean }) {
-  const [open, setOpen] = useState(false);
-  const audit = useQuery({
-    queryKey: ["gallery-storage-audit", urls.length],
-    queryFn: () => findUnreferencedFiles(urls),
-    enabled: open && ready,
-    staleTime: 60_000,
-  });
-  const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
-  async function view(name: string) {
-    const { data, error } = await supabase.storage.from(GALLERY_BUCKET).createSignedUrl(name, 60 * 10);
-    if (error || !data) {
-      toast.error(error?.message ?? "Could not open file");
-      return;
-    }
-    window.open(data.signedUrl, "_blank", "noopener");
-  }
-  const unused = audit.data?.unused ?? [];
-  return (
-    <details
-      className="mt-10 rounded-xl border border-border/60 bg-card/60 p-5 [&_summary::-webkit-details-marker]:hidden"
-      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
-    >
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 text-sm">
-        <HardDrive className="h-4 w-4 text-gold" aria-hidden="true" />
-        <span className="font-serif text-lg">Storage check</span>
-        <span className="text-xs text-muted-foreground">Original files that no gallery photo uses (read-only)</span>
-      </summary>
-      <div className="mt-4 text-sm">
-        {audit.isFetching ? (
-          <span className="inline-flex items-center gap-2 text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Checking storage…
+function JobsPanel({
+  jobs,
+  busy,
+  pending,
+  onOptimize,
+  onStop,
+  onDismiss,
+  className,
+}: {
+  jobs: Job[];
+  busy: null | "upload" | "optimize";
+  pending: number;
+  onOptimize: () => void;
+  onStop: () => void;
+  onDismiss: () => void;
+  className?: string;
+}) {
+  const done = jobs.filter((j) => j.status === "done" || j.status === "error").length;
+  if (jobs.length === 0) {
+    return (
+      <div
+        className={cn(
+          "admin-rise flex flex-wrap items-center gap-3 rounded-xl border border-[var(--admin-warning)]/30 bg-[var(--admin-warning)]/[0.06] px-4 py-3",
+          className,
+        )}
+      >
+        <Sparkles className="h-4 w-4 text-[var(--admin-warning)]" aria-hidden="true" />
+        <div className="min-w-0 flex-1 text-sm">
+          <span className="font-medium">
+            {pending} photo{pending === 1 ? " is" : "s are"} still served as full-size originals.
+          </span>{" "}
+          <span className="text-muted-foreground">
+            Create fast web versions — the originals stay untouched. On a computer this starts
+            automatically.
           </span>
-        ) : audit.error ? (
-          <span className="text-destructive">{(audit.error as Error).message}</span>
-        ) : audit.data ? (
-          unused.length === 0 ? (
-            <p className="text-muted-foreground">All {audit.data.total} original files are used by gallery photos.</p>
-          ) : (
-            <>
-              <p className="mb-3 text-muted-foreground">
-                {unused.length} of {audit.data.total} files ({mb(unused.reduce((a, f) => a + f.size, 0))}) are not used by any gallery photo, hidden ones included. They are kept —
-                delete them in Supabase Storage only if you are sure they are not needed.
-              </p>
-              <ul className="divide-y divide-border/60 rounded-lg border border-border/60">
-                {unused.map((f) => (
-                  <li key={f.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-xs">
-                    <span className="font-mono">{f.name}</span>
-                    <span className="text-muted-foreground">{mb(f.size)}</span>
-                    {f.created && <span className="text-muted-foreground">{new Date(f.created).toLocaleDateString()}</span>}
-                    {/\.(heic|heif)$/i.test(f.name) && (
-                      <Badge variant="outline" className="border-gold/40 text-[9px] font-normal uppercase tracking-[0.2em] text-gold">
-                        HEIC — not viewable in most browsers
-                      </Badge>
-                    )}
-                    {f.duplicateOf && (
-                      <Badge variant="outline" className="text-[9px] font-normal uppercase tracking-[0.2em]">
-                        Same file as {f.duplicateOf}
-                      </Badge>
-                    )}
-                    <Button type="button" variant="ghost" size="sm" onClick={() => view(f.name)} className="ml-auto h-7 px-2 text-[10px] uppercase tracking-[0.2em]">
-                      <Eye aria-hidden="true" /> View
-                    </Button>
+        </div>
+        <Button size="sm" onClick={onOptimize} disabled={busy !== null}>
+          <Sparkles /> Optimize now
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div
+      className={cn("admin-rise rounded-xl border border-border bg-card/80 p-4", className)}
+      aria-live="polite"
+    >
+      <div className="mb-2 flex items-center justify-between gap-3 text-sm">
+        <span className="font-medium">
+          {busy === "optimize"
+            ? "Optimizing photos…"
+            : busy === "upload"
+              ? "Uploading…"
+              : "Finished"}
+        </span>
+        <span className="flex items-center gap-2">
+          {busy === "optimize" && (
+            <Button variant="ghost" size="sm" className="h-7" onClick={onStop}>
+              <Square /> Stop
+            </Button>
+          )}
+          {!busy && (
+            <Button variant="ghost" size="sm" className="h-7" onClick={onDismiss}>
+              Dismiss
+            </Button>
+          )}
+          <span className="tabular-nums text-muted-foreground">
+            {done} / {jobs.length}
+          </span>
+        </span>
+      </div>
+      <Progress value={(done / jobs.length) * 100} className="h-1.5 bg-muted [&>div]:bg-primary" />
+      <ul className="mt-3 grid max-h-40 gap-1 overflow-y-auto text-xs sm:grid-cols-2">
+        {jobs.map((j, i) => (
+          <li key={i} className="flex items-center gap-2">
+            <JobIcon status={j.status} />
+            <span className="truncate">{j.name}</span>
+            <span className="ml-auto shrink-0 text-muted-foreground">{j.note ?? j.status}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+function JobIcon({ status }: { status: JobStatus }) {
+  if (status === "done")
+    return (
+      <CheckCircle2
+        className="h-3.5 w-3.5 shrink-0 text-[var(--admin-success)]"
+        aria-hidden="true"
+      />
+    );
+  if (status === "error")
+    return <XCircle className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />;
+  if (status === "queued")
+    return (
+      <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-border" aria-hidden="true" />
+    );
+  return <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />;
+}
+
+function UploadDialog({
+  open,
+  onOpenChange,
+  busy,
+  jobs,
+  onUpload,
+  onAddUrl,
+  adding,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  busy: null | "upload" | "optimize";
+  jobs: Job[];
+  onUpload: (files: File[], category: string) => void;
+  onAddUrl: (url: string, category: string) => Promise<unknown>;
+  adding: boolean;
+}) {
+  const [category, setCategory] = useState("yard");
+  const [drag, setDrag] = useState(false);
+  const [url, setUrl] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const start = (files: FileList | null) => {
+    if (!files?.length) return;
+    onUpload(Array.from(files), category);
+    if (input.current) input.current.value = "";
+  };
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDrag(false);
+    start(e.dataTransfer.files);
+  };
+  const done = jobs.filter((j) => j.status === "done" || j.status === "error").length;
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="border-border bg-popover sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Upload photos</DialogTitle>
+          <DialogDescription>
+            JPG, PNG or WebP. Web versions are created automatically; the original is stored
+            unchanged.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="flex items-center gap-3">
+            <Label htmlFor="up-cat" className="text-xs text-muted-foreground">
+              Category
+            </Label>
+            <Select value={category} onValueChange={setCategory}>
+              <SelectTrigger id="up-cat" className="h-8 w-[160px] border-border text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {GALLERY_CATEGORIES.map((c) => (
+                  <SelectItem key={c} value={c}>
+                    {CATEGORY_LABEL[c]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDrag(true);
+            }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={onDrop}
+            className={cn(
+              "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-6 py-10 text-center transition-colors",
+              drag
+                ? "border-primary bg-primary/5"
+                : "border-border hover:border-primary/50 hover:bg-accent/40",
+              busy && "pointer-events-none opacity-60",
+            )}
+          >
+            <span className="grid h-11 w-11 place-items-center rounded-full border border-primary/30 bg-primary/10 text-primary">
+              {busy === "upload" ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <Upload className="h-5 w-5" />
+              )}
+            </span>
+            <span className="text-sm font-medium">
+              {busy === "upload" ? "Uploading…" : "Drop photos here or click to browse"}
+            </span>
+            <span className="text-xs text-muted-foreground">Several files at once are fine</span>
+            <input
+              ref={input}
+              type="file"
+              multiple
+              accept="image/*"
+              className="sr-only"
+              disabled={busy !== null}
+              onChange={(e) => start(e.target.files)}
+              aria-label="Choose photos to upload"
+            />
+          </label>
+          {jobs.length > 0 && busy !== "optimize" && (
+            <div className="space-y-2" aria-live="polite">
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <span>Progress</span>
+                <span className="tabular-nums">
+                  {done} / {jobs.length}
+                </span>
+              </div>
+              <Progress
+                value={(done / jobs.length) * 100}
+                className="h-1.5 bg-muted [&>div]:bg-primary"
+              />
+              <ul className="max-h-36 space-y-1 overflow-y-auto text-xs">
+                {jobs.map((j, i) => (
+                  <li key={i} className="flex items-center gap-2">
+                    <JobIcon status={j.status} />
+                    <span className="truncate">{j.name}</span>
+                    <span className="ml-auto shrink-0 text-muted-foreground">
+                      {j.note ?? j.status}
+                    </span>
                   </li>
                 ))}
               </ul>
-            </>
-          )
-        ) : null}
-      </div>
-    </details>
+            </div>
+          )}
+          <form
+            className="flex items-center gap-2 border-t border-border pt-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!url.trim()) return;
+              await onAddUrl(url.trim(), category).catch(() => undefined);
+              setUrl("");
+            }}
+          >
+            <LinkIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Input
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="…or paste an image URL"
+              className="h-8 border-border bg-background/40 text-sm"
+              aria-label="Image URL"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              className="border-border"
+              disabled={adding || !url.trim()}
+            >
+              {adding ? <Loader2 className="animate-spin" /> : "Add"}
+            </Button>
+          </form>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PhotoSheet({
+  row,
+  image,
+  media,
+  original,
+  onClose,
+  onSave,
+  saving,
+  onDelete,
+  onPreview,
+  onOptimize,
+}: {
+  row: Row | null;
+  image: ResolvedImage | null;
+  media: MediaMap | undefined;
+  original?: { size: number; created: string; mimetype?: string };
+  onClose: () => void;
+  onSave: (c: Partial<Row>) => void;
+  saving: boolean;
+  onDelete: () => void;
+  onPreview: () => void;
+  onOptimize: () => Promise<void>;
+}) {
+  const [form, setForm] = useState<{
+    alt: string;
+    category: string;
+    sort_order: number;
+    active: boolean;
+  } | null>(null);
+  const [lastId, setLastId] = useState<string | null>(null);
+  const [optimizing, setOptimizing] = useState(false);
+  if ((row?.id ?? null) !== lastId) {
+    setLastId(row?.id ?? null);
+    setForm(
+      row
+        ? {
+            alt: row.alt ?? "",
+            category: row.category ?? "yard",
+            sort_order: row.sort_order,
+            active: row.active,
+          }
+        : null,
+    );
+  }
+  const key = row ? mediaKey(row.image_url) : null;
+  const entry = key && media ? media[key] : undefined;
+  const variants = useQuery({
+    queryKey: ["gallery-variants", entry?.dir],
+    queryFn: () => listVariants(entry!.dir),
+    enabled: !!entry?.dir,
+    staleTime: 5 * 60_000,
+  });
+  const variantBytes = (variants.data ?? []).reduce((s, v) => s + v.size, 0);
+  const typical = variants.data?.find((v) => v.width >= 960) ?? variants.data?.at(-1);
+  const dirty =
+    !!row &&
+    !!form &&
+    (form.alt !== (row.alt ?? "") ||
+      form.category !== (row.category ?? "yard") ||
+      form.sort_order !== row.sort_order ||
+      form.active !== row.active);
+
+  return (
+    <Sheet open={!!row} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className="w-full overflow-y-auto border-border bg-background sm:max-w-lg">
+        {row && form && (
+          <>
+            <SheetHeader className="text-left">
+              <SheetTitle className="truncate pr-6">{row.alt || "Untitled photo"}</SheetTitle>
+              <SheetDescription className="truncate font-mono text-[11px]">
+                {fileName(row.image_url)}
+              </SheetDescription>
+            </SheetHeader>
+            <button
+              type="button"
+              onClick={image?.optimized ? onPreview : undefined}
+              className="relative mt-4 block aspect-[4/3] w-full overflow-hidden rounded-xl border border-border bg-muted"
+            >
+              {image?.optimized ? (
+                <OptimizedImage
+                  src={image}
+                  alt={row.alt ?? ""}
+                  sizes="(min-width: 640px) 480px, 100vw"
+                  maxWidth={1600}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <span className="grid h-full place-items-center p-6 text-center text-xs text-muted-foreground">
+                  Preview appears once web versions exist (the original is not downloaded
+                  automatically).
+                </span>
+              )}
+              {image?.optimized && (
+                <span className="absolute bottom-2 right-2 grid h-7 w-7 place-items-center rounded-md bg-black/60 text-white">
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </span>
+              )}
+            </button>
+
+            <dl className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-border bg-card/70 p-4 text-sm">
+              <Meta
+                label="Dimensions"
+                value={image?.width ? `${image.width} × ${image.height} px` : "Unknown"}
+              />
+              <Meta
+                label="Original file"
+                value={
+                  original
+                    ? `${fmtBytes(original.size)}${original.mimetype ? ` · ${original.mimetype.replace("image/", "").toUpperCase()}` : ""}`
+                    : row.image_url.startsWith("/") || row.image_url.startsWith("/__l5e")
+                      ? "Bundled with the site"
+                      : "—"
+                }
+              />
+              <Meta
+                label="Uploaded"
+                value={original?.created ? fmtDate(original.created) : fmtDate(row.created_at)}
+              />
+              <Meta
+                label="Visitors download"
+                value={
+                  image?.optimized
+                    ? typical
+                      ? `~${fmtBytes(typical.size)} (${typical.width}px WebP)`
+                      : "Resized WebP"
+                    : "The full original"
+                }
+              />
+            </dl>
+
+            <div className="mt-4 rounded-xl border border-border bg-card/70 p-4">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                  Web versions
+                </span>
+                {image?.optimized ? (
+                  <span className="rounded-full bg-[var(--admin-success)]/12 px-2 py-0.5 text-[10px] font-medium text-[var(--admin-success)]">
+                    Web-ready
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-[var(--admin-warning)]/12 px-2 py-0.5 text-[10px] font-medium text-[var(--admin-warning)]">
+                    Original only
+                  </span>
+                )}
+              </div>
+              {entry ? (
+                variants.isPending ? (
+                  <Skeleton className="h-16 w-full bg-muted" />
+                ) : (
+                  <>
+                    <ul className="grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-4">
+                      {(variants.data ?? []).map((v) => (
+                        <li
+                          key={v.name}
+                          className="rounded-md border border-border bg-background/40 px-2 py-1.5 tabular-nums"
+                        >
+                          <div className="font-medium">{v.width}px</div>
+                          <div className="text-muted-foreground">{fmtBytes(v.size)}</div>
+                        </li>
+                      ))}
+                    </ul>
+                    {original && typical && (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        A typical view downloads{" "}
+                        <span className="text-foreground">
+                          {Math.max(1, Math.round((1 - typical.size / original.size) * 100))}% less
+                        </span>{" "}
+                        than the original ({fmtBytes(variantBytes)} for all versions combined).
+                      </p>
+                    )}
+                  </>
+                )
+              ) : image?.optimized ? (
+                <p className="text-xs text-muted-foreground">
+                  Bundled site photo — its web versions are generated at build time.
+                </p>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs text-muted-foreground">
+                    No web versions yet — visitors download the full original.
+                  </p>
+                  <Button
+                    size="sm"
+                    disabled={optimizing}
+                    onClick={async () => {
+                      setOptimizing(true);
+                      await onOptimize();
+                      setOptimizing(false);
+                    }}
+                  >
+                    {optimizing ? <Loader2 className="animate-spin" /> : <Sparkles />} Optimize
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="ph-alt" className="text-xs text-muted-foreground">
+                  Description (alt text — read by screen readers and search engines)
+                </Label>
+                <Input
+                  id="ph-alt"
+                  value={form.alt}
+                  onChange={(e) => setForm({ ...form, alt: e.target.value })}
+                  placeholder="e.g. Qvevri cellar at dusk"
+                  className="border-border bg-background/40"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Category</Label>
+                  <Select
+                    value={form.category}
+                    onValueChange={(v) => setForm({ ...form, category: v })}
+                  >
+                    <SelectTrigger className="border-border bg-background/40" aria-label="Category">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {GALLERY_CATEGORIES.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {CATEGORY_LABEL[c]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ph-order" className="text-xs text-muted-foreground">
+                    Sort order
+                  </Label>
+                  <Input
+                    id="ph-order"
+                    type="number"
+                    value={form.sort_order}
+                    onChange={(e) => setForm({ ...form, sort_order: Number(e.target.value) })}
+                    className="border-border bg-background/40"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between rounded-lg border border-border bg-card/60 px-4 py-3">
+                <Label htmlFor="ph-active" className="text-sm">
+                  Visible on the website
+                </Label>
+                <Switch
+                  id="ph-active"
+                  checked={form.active}
+                  onCheckedChange={(v) => setForm({ ...form, active: v })}
+                />
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap gap-2">
+              <Button onClick={() => onSave(form)} disabled={!dirty || saving} className="flex-1">
+                {saving ? <Loader2 className="animate-spin" /> : <Save />} Save changes
+              </Button>
+              <Button asChild variant="outline" className="border-border">
+                <a
+                  href={image?.original ?? row.image_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <ExternalLink /> Original
+                </a>
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={onDelete}
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                <Trash2 /> Delete
+              </Button>
+            </div>
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function Meta({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[11px] text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 truncate font-medium">{value}</dd>
+    </div>
   );
 }

@@ -260,33 +260,38 @@ html[lang="en"] .font-black { font-weight: 900; }
 .animate-scale-in { animation: scale-in 0.3s ease-out both; }
 
 /*
- * Gallery — art-directed justified rows (see src/lib/gallery-layout.ts).
- * Each tile carries its width per breakpoint (--w1 phone, --w2 tablet, --w3 desktop) as a
- * percentage of the row, computed so every row exactly fills the width and every photo keeps
- * its aspect ratio. Gaps here MUST match LAYOUTS[*].gap (6 / 10 / 14 px).
+ * Gallery — pattern grid modelled on buxrissaxli.ge (see src/lib/gallery-layout.ts).
+ * Uniform cells (4 / 3 / 2 columns), consistent gaps, and a featured 2 × 2 tile every 9th photo.
+ * Row height follows the column width (container-query units), so cells keep one shape at any
+ * width: about 1.3 : 1 on desktop, 1.15 : 1 on tablets, square on phones.
  */
 .sb-gallery-wrap {
   container-type: inline-size;
 }
-.sb-justified {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 6px;
+.sb-pattern {
+  --cols: 2;
+  --gap: 12px;
+  --ratio: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: var(--gap);
+  grid-auto-rows: calc((100cqw - (var(--cols) - 1) * var(--gap)) / var(--cols) / var(--ratio));
+  grid-auto-flow: row;
 }
-.sb-tile {
-  flex: none;
-  position: relative;
-  width: var(--w1);
-  margin: 0 var(--mr1, 0px) 0 var(--ml1, 0px);
-}
+.sb-cell { position: relative; grid-column: span 1; grid-row: span 1; }
+.sb-cell[data-f~="sm"] { grid-column: span 2; grid-row: span 2; }
 @container (min-width: 600px) {
-  .sb-justified { gap: 10px; }
-  .sb-tile { width: var(--w2); margin: 0 var(--mr2, 0px) 0 var(--ml2, 0px); }
+  .sb-pattern { --cols: 3; --gap: 16px; --ratio: 1.15; }
+  .sb-cell[data-f~="sm"] { grid-column: span 1; grid-row: span 1; }
+  .sb-cell[data-f~="md"] { grid-column: span 2; grid-row: span 2; }
 }
 @container (min-width: 880px) {
-  .sb-justified { gap: 14px; }
-  .sb-tile { width: var(--w3); margin: 0 var(--mr3, 0px) 0 var(--ml3, 0px); }
+  .sb-pattern { --cols: 4; --ratio: 1.3; }
+  .sb-cell[data-f~="md"] { grid-column: span 1; grid-row: span 1; }
+  .sb-cell[data-f~="lg"] { grid-column: span 2; grid-row: span 2; }
+}
+@supports not (width: 1cqw) {
+  .sb-pattern { grid-auto-rows: 200px; }
 }
 
 /* Reveal: tiles below the fold fade + rise + settle from 97% scale once, the first time they
@@ -341,4 +346,84 @@ html[lang="en"] .font-black { font-weight: 900; }
 .sb-sheet { max-height: 92vh; max-height: 92dvh; }
 @media (min-width: 640px) {
   .sb-sheet { max-height: 90vh; max-height: 90dvh; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ADMIN THEME — "cellar" (admin pages only).
+   Applied by the admin layout as a class on <html> while it is mounted and removed when it
+   unmounts, so none of this can reach the public website. Using <html> (not a wrapper) also
+   themes dialogs, menus, tooltips and toasts, which render in portals outside the layout.
+   ═══════════════════════════════════════════════════════════════════════════ */
+html.admin-theme {
+  --radius: 0.625rem;
+  --background: oklch(0.145 0.004 70);
+  --foreground: oklch(0.95 0.006 85);
+  --card: oklch(0.178 0.005 70);
+  --card-foreground: oklch(0.95 0.006 85);
+  --popover: oklch(0.195 0.006 70);
+  --popover-foreground: oklch(0.95 0.006 85);
+  --primary: oklch(0.8 0.115 82);
+  --primary-foreground: oklch(0.18 0.02 70);
+  --secondary: oklch(0.22 0.006 70);
+  --secondary-foreground: oklch(0.93 0.006 85);
+  --muted: oklch(0.215 0.005 70);
+  --muted-foreground: oklch(0.66 0.012 75);
+  --accent: oklch(0.235 0.008 70);
+  --accent-foreground: oklch(0.96 0.006 85);
+  --destructive: oklch(0.64 0.19 25);
+  --destructive-foreground: oklch(0.98 0 0);
+  --border: oklch(1 0 0 / 0.075);
+  --input: oklch(1 0 0 / 0.1);
+  --ring: oklch(0.8 0.115 82 / 0.55);
+  --gold: oklch(0.8 0.115 82);
+  --chart-1: oklch(0.8 0.115 82);
+  --chart-2: oklch(0.58 0.15 18);
+  --chart-3: oklch(0.72 0.08 155);
+  --chart-4: oklch(0.7 0.06 245);
+  --chart-5: oklch(0.74 0.12 55);
+  --sidebar: oklch(0.125 0.004 70);
+  --sidebar-foreground: oklch(0.82 0.01 80);
+  --sidebar-primary: oklch(0.8 0.115 82);
+  --sidebar-primary-foreground: oklch(0.18 0.02 70);
+  --sidebar-accent: oklch(0.2 0.007 70);
+  --sidebar-accent-foreground: oklch(0.97 0.006 85);
+  --sidebar-border: oklch(1 0 0 / 0.06);
+  --sidebar-ring: oklch(0.8 0.115 82 / 0.55);
+  --admin-success: oklch(0.74 0.14 155);
+  --admin-warning: oklch(0.8 0.13 75);
+  --admin-info: oklch(0.72 0.09 245);
+  color-scheme: dark;
+  font-weight: 400;
+}
+/* Admin typography: Inter everywhere (the public site's serif + heavier English weights don't apply). */
+html.admin-theme body,
+html.admin-theme h1,
+html.admin-theme h2,
+html.admin-theme h3,
+html.admin-theme h4,
+html.admin-theme .font-serif {
+  font-family: var(--font-sans);
+  letter-spacing: -0.011em;
+}
+html.admin-theme .font-light { font-weight: 300; }
+html.admin-theme .font-normal { font-weight: 400; }
+html.admin-theme .font-medium { font-weight: 500; }
+html.admin-theme .font-semibold { font-weight: 600; }
+html.admin-theme body {
+  background:
+    radial-gradient(1200px 600px at 100% -10%, oklch(0.8 0.115 82 / 0.045), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, oklch(0.58 0.15 18 / 0.05), transparent 60%),
+    var(--background);
+  background-attachment: fixed;
+  font-feature-settings: "cv11", "ss01", "tnum";
+}
+html.admin-theme ::selection { background: oklch(0.8 0.115 82 / 0.3); }
+html.admin-theme * { scrollbar-color: oklch(1 0 0 / 0.14) transparent; scrollbar-width: thin; }
+@keyframes admin-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.admin-rise { animation: admin-rise 0.45s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .admin-rise { animation: none; }
 }
