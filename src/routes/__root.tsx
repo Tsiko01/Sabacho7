@@ -211,6 +211,7 @@ function RootComponent() {
           <Outlet />
           <BookingChoice />
           <Toaster theme="dark" position="top-center" richColors />
+          <Analytics />
         </I18nProvider>
       </ThemeProvider>
     </QueryClientProvider>
