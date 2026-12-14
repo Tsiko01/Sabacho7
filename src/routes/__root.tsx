@@ -13,7 +13,6 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Analytics } from "@vercel/analytics/react";
 
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
 import { I18nProvider } from "@/lib/i18n";
 import { ThemeProvider } from "@/lib/theme";
 import { Toaster } from "sonner";
@@ -41,15 +40,18 @@ function NotFoundComponent() {
           </Link>
         </div>
       </div>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{
-        __html: JSON.stringify({
-          "@context": "https://schema.org",
-          "@type": "WebPage",
-          name: "404 - Page Not Found | SABACHO Marani",
-          description: "The page you're looking for doesn't exist or has been moved.",
-          url: buildCanonical("/404"),
-        }),
-      }} />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify({
+            "@context": "https://schema.org",
+            "@type": "WebPage",
+            name: "404 - Page Not Found | SABACHO Marani",
+            description: "The page you're looking for doesn't exist or has been moved.",
+            url: buildCanonical("/404"),
+          }),
+        }}
+      />
     </div>
   );
 }
@@ -57,10 +59,6 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
-
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
@@ -101,8 +99,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "SABACHO Marani — Georgian Wine Experience in Kakheti" },
-      { name: "description", content: "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience." },
-      { name: "keywords", content: "Sabacho, Georgian wine, Kakheti winery, wine tasting Georgia, qvevri wine, Georgian supra, Kakheti wine tour, Sabacho Marani, private wine cellar" },
+      {
+        name: "description",
+        content:
+          "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience.",
+      },
+      {
+        name: "keywords",
+        content:
+          "Sabacho, Georgian wine, Kakheti winery, wine tasting Georgia, qvevri wine, Georgian supra, Kakheti wine tour, Sabacho Marani, private wine cellar",
+      },
       { name: "robots", content: "index, follow" },
       { name: "author", content: "Sabacho Marani" },
       { name: "creator", content: "Sabacho Marani" },
@@ -115,7 +121,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         ? [{ name: "google-site-verification", content: import.meta.env.VITE_GOOGLE_VERIFICATION }]
         : []),
       { property: "og:title", content: "SABACHO Marani — Georgian Wine Experience in Kakheti" },
-      { property: "og:description", content: "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience." },
+      {
+        property: "og:description",
+        content:
+          "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience.",
+      },
       { property: "og:type", content: "website" },
       { property: "og:url", content: "https://www.sabacho.ge" },
       // 1200×630 social preview made from a real Sabacho photograph (public/og-image.jpg,
@@ -131,7 +141,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:site_name", content: "SABACHO Marani" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: "SABACHO Marani — Georgian Wine Experience in Kakheti" },
-      { name: "twitter:description", content: "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience." },
+      {
+        name: "twitter:description",
+        content:
+          "Private Georgian winery in Kakheti. Wine tasting, Supra feasts, Chacha and aged Cognac. Reserve your Sabacho experience.",
+      },
       { name: "twitter:image", content: "https://www.sabacho.ge/og-image.jpg" },
       { name: "twitter:image:alt", content: "The Sabacho family wine cellar in Kakheti, Georgia" },
       { name: "twitter:site", content: "@sabacho_marani" },
@@ -169,7 +183,10 @@ function RootShell({ children }: { children: ReactNode }) {
                 __html: `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${import.meta.env.VITE_GA_ID}',{page_path:window.location.pathname});`,
               }}
             />
-            <script async src={`https://www.googletagmanager.com/gtag/js?id=${import.meta.env.VITE_GA_ID}`} />
+            <script
+              async
+              src={`https://www.googletagmanager.com/gtag/js?id=${import.meta.env.VITE_GA_ID}`}
+            />
           </>
         )}
       </head>
@@ -184,7 +201,7 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient, lang } = Route.useRouteContext();
-  const pathname = useRouterState({ select: s => s.location.pathname });
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const firstRender = useRef(true);
 
   // First-party, cookie-less page-view analytics for the admin dashboard (no-op on /admin).

@@ -160,7 +160,7 @@ function SettingsPage() {
                   <code className="rounded bg-muted px-1.5 text-[12px] text-foreground">
                     {ANALYTICS_MIGRATION}
                   </code>{" "}
-                  to the database (Lovable, or Supabase → SQL Editor).
+                  to the database (supabase db push, or Supabase → SQL Editor).
                 </p>
               )}
               <ul className="space-y-1.5 text-muted-foreground">

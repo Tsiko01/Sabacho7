@@ -1,11 +1,16 @@
 import { queryOptions } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { fetchMediaMap, type MediaMap } from "@/lib/gallery-media";
+import { fetchPublicMediaMap, type MediaMap } from "@/lib/gallery-media";
 
 export const GALLERY_CATEGORIES = ["yard", "night", "marani", "wine"] as const;
 export type GalleryCategory = (typeof GALLERY_CATEGORIES)[number];
 
-export type GalleryRow = { id: string; image_url: string; alt: string | null; category: string | null };
+export type GalleryRow = {
+  id: string;
+  image_url: string;
+  alt: string | null;
+  category: string | null;
+};
 export type GalleryData = { rows: GalleryRow[]; media: MediaMap };
 
 /**
@@ -24,7 +29,7 @@ export const galleryQueryOptions = queryOptions({
         .order("sort_order")
         .order("created_at"),
       // Missing/failed metadata must never break the gallery — it only means "use originals".
-      fetchMediaMap().catch(() => ({}) as MediaMap),
+      fetchPublicMediaMap().catch(() => ({}) as MediaMap),
     ]);
     if (rowsRes.error) throw rowsRes.error;
     return { rows: (rowsRes.data ?? []) as GalleryRow[], media };

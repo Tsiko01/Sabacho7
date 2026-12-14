@@ -52,10 +52,13 @@ function supabaseUrl(): string {
   return (fromVite || fromNode || "").replace(/\/$/, "");
 }
 
-const STORAGE_URL_RE = /\/storage\/v1\/(?:object|render\/image)\/(?:sign|public|authenticated)\/([^/?#]+)\/([^?#]+)/;
+const STORAGE_URL_RE =
+  /\/storage\/v1\/(?:object|render\/image)\/(?:sign|public|authenticated)\/([^/?#]+)\/([^?#]+)/;
 
 /** Bucket + object path of a Supabase Storage URL, or null for any other URL. */
-export function storageRef(url: string | null | undefined): { bucket: string; path: string } | null {
+export function storageRef(
+  url: string | null | undefined,
+): { bucket: string; path: string } | null {
   if (!url) return null;
   const m = url.match(STORAGE_URL_RE);
   if (!m) return null;
@@ -79,7 +82,10 @@ export function mediaKey(url: string | null | undefined): string | null {
   return null;
 }
 
-export function variantPath(entry: Pick<MediaEntry, "dir" | "ext">, width: number | string): string {
+export function variantPath(
+  entry: Pick<MediaEntry, "dir" | "ext">,
+  width: number | string,
+): string {
   return `${entry.dir}/${width}.${entry.ext ?? "webp"}`;
 }
 
@@ -90,14 +96,35 @@ export function variantUrl(entry: MediaEntry, width: number | string): string {
 }
 
 export function variantWidths(entry: MediaEntry): number[] {
-  return Object.keys(entry.v).map(Number).filter((n) => n > 0).sort((a, b) => a - b);
+  return Object.keys(entry.v)
+    .map(Number)
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b);
 }
 
 export async function fetchMediaMap(): Promise<MediaMap> {
-  const { data, error } = await supabase.from("site_content").select("value").eq("key", GALLERY_MEDIA_KEY).maybeSingle();
+  const { data, error } = await supabase
+    .from("site_content")
+    .select("value")
+    .eq("key", GALLERY_MEDIA_KEY)
+    .maybeSingle();
   if (error) throw error;
   const value = data?.value as unknown as Partial<StoredValue> | null;
   return value?.items && typeof value.items === "object" ? value.items : {};
+}
+
+/**
+ * Media map for the PUBLIC gallery: only entries of visible (active) photos, so hidden photos'
+ * web versions are never handed to visitors. Served by the `public_gallery_media()` database
+ * function; the raw `gallery_media` row is readable by admins only.
+ */
+export async function fetchPublicMediaMap(): Promise<MediaMap> {
+  const rpc = supabase.rpc.bind(supabase) as unknown as (
+    fn: string,
+  ) => Promise<{ data: unknown; error: { message: string } | null }>;
+  const { data, error } = await rpc("public_gallery_media");
+  if (error) throw error;
+  return data && typeof data === "object" ? (data as MediaMap) : {};
 }
 
 // Writes are serialized inside this tab so concurrent uploads never overwrite each other.

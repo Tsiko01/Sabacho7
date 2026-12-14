@@ -26,7 +26,7 @@ export function AnalyticsSetup({ compact = false }: { compact?: boolean }) {
                 <code className="rounded bg-muted px-1.5 py-0.5 text-[12px] text-foreground">
                   {ANALYTICS_MIGRATION}
                 </code>{" "}
-                — in Lovable ask it to “apply the pending Supabase migration”, or paste the file
+                — run <code className="text-foreground">supabase db push</code>, or paste the file
                 into Supabase → SQL Editor → Run.
               </li>
               <li>
