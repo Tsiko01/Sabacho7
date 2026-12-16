@@ -193,9 +193,11 @@ function BookingsPage() {
   const change = useMutation({
     mutationFn: ({ id, status }: { id: string; status: BookingStatus }) =>
       updateBookingStatus(id, status),
-    onSuccess: (_, v) => {
+    onSuccess: (res, v) => {
       toast.success(`Booking ${v.status}`, {
-        description: "The guest has been notified by e-mail.",
+        description: res.emailed
+          ? "The guest has been notified by e-mail."
+          : "No e-mail was sent — booking e-mails are not set up. Contact the guest directly.",
       });
       setPendingChange(null);
       refresh();
@@ -546,8 +548,8 @@ function BookingsPage() {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {pendingChange?.booking.name} ·{" "}
-              {pendingChange && fmtDate(pendingChange.booking.booking_date)}. The guest will receive
-              an e-mail about this change.
+              {pendingChange && fmtDate(pendingChange.booking.booking_date)}. If booking e-mails are
+              set up, the guest is notified about this change.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

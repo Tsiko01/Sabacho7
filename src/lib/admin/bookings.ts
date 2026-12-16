@@ -42,16 +42,24 @@ export const bookingsQuery = queryOptions({
   staleTime: 30_000,
 });
 
-/** Status change — keeps the existing behaviour of notifying the guest by e-mail (best effort). */
-export async function updateBookingStatus(id: string, status: BookingStatus) {
+/**
+ * Status change — keeps the existing behaviour of notifying the guest by e-mail (best effort).
+ * Returns whether the e-mail function actually accepted the request, so the UI never claims a
+ * notification that was not sent (e.g. while `send-booking-email` is not deployed).
+ */
+export async function updateBookingStatus(
+  id: string,
+  status: BookingStatus,
+): Promise<{ emailed: boolean }> {
   const { error } = await supabase.from("bookings").update({ status }).eq("id", id);
   if (error) throw error;
   try {
-    await supabase.functions.invoke("send-booking-email", {
+    const res = await supabase.functions.invoke("send-booking-email", {
       body: { booking_id: id, kind: status },
     });
+    return { emailed: !res.error };
   } catch {
-    /* e-mail is best-effort, as before */
+    return { emailed: false }; // e-mail is best-effort, as before
   }
 }
 
